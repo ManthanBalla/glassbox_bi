@@ -1,0 +1,18 @@
+formula,source_file,line,status
+Data quality score,agents/preprocessing/formulas.py,11,Partially documented
+Forecast readiness score,agents/preprocessing/formulas.py,90,Inventory only
+MAE,agents/evaluation/metrics.py,9,Partially documented
+MSE,agents/evaluation/metrics.py,9,Partially documented
+RMSE,agents/evaluation/metrics.py,9,Partially documented
+MAPE,agents/evaluation/metrics.py,9,Partially documented
+sMAPE,agents/evaluation/metrics.py,9,Partially documented
+WAPE,agents/evaluation/metrics.py,9,Partially documented
+MASE,agents/evaluation/metrics.py,9,Partially documented
+R squared,agents/evaluation/metrics.py,9,Partially documented
+Reliability weighted index,agents/evaluation/pipeline.py,154,Partially documented
+Arithmetic scenario,agents/business_intelligence/decisions.py,53,Partially documented
+Weighted decision score,agents/business_intelligence/decisions.py,70,Inventory only
+Linear optimization,agents/business_intelligence/decisions.py,102,Inventory only
+AHP consistency,agents/business_intelligence/decisions.py,141,Inventory only
+TOPSIS closeness,agents/business_intelligence/decisions.py,162,Inventory only
+Monte Carlo linear outcome,agents/business_intelligence/decisions.py,193,Partially documented

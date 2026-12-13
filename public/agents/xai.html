@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>XAI Studio | GlassBox-BI</title>
+  <link rel="stylesheet" href="/css/variables.css"><link rel="stylesheet" href="/css/global.css">
+  <link rel="stylesheet" href="/css/dashboard.css"><link rel="stylesheet" href="/css/forecasting.css">
+  <link rel="stylesheet" href="/css/evaluation.css"><link rel="stylesheet" href="/css/xai.css">
+</head>
+<body class="dashboard-body">
+<header class="navbar"><div class="navbar-container"><div class="navbar-left">
+  <a href="/dashboard.html" class="navbar-brand"><span class="brand-text">GlassBox<span class="brand-accent">-BI</span></span></a>
+  <nav class="nav-links"><a href="/dashboard.html" class="nav-link">Dashboard</a><a href="/agents/forecasting.html" class="nav-link">Forecasting</a><a href="/agents/evaluation.html" class="nav-link">Evaluation</a><span class="nav-link active">XAI Studio</span></nav>
+</div><div class="navbar-right"><span id="current-user" class="nav-link"></span></div></div></header>
+<main class="forecasting-container evaluation-container">
+  <div class="eval-heading"><div><p class="eyebrow">AGENT 04 / EXPLAINABILITY</p><h1>XAI Studio</h1><p>Trace a saved forecast through preprocessing, model selection, and evaluation.</p></div></div>
+  <div id="message" class="eval-message" role="status" aria-live="polite"></div>
+  <section class="eval-panel"><div class="section-heading"><div><p class="eyebrow">01 / SETUP</p><h2>Select saved evidence</h2></div><span id="service-state" class="eval-pill">Checking service</span></div>
+    <div class="eval-form-grid"><label>Dataset<select id="dataset-select"><option>Loading</option></select></label><label>Forecast run<select id="forecast-select"><option value="">Choose a dataset</option></select></label><label>Evaluation run<select id="evaluation-select"><option value="">No evaluation selected</option></select></label><label>Explanation mode<select id="mode-select"><option value="quick">Quick</option><option value="standard" selected>Standard</option><option value="advanced">Advanced</option></select></label></div>
+    <p class="eval-note">Advanced mode records which research methods are unavailable. It does not fabricate attributions.</p>
+    <div id="precheck" class="eval-precheck">Select a completed forecast.</div>
+    <div class="eval-actions"><button id="run-button" class="btn btn-primary" type="button" disabled>Explain forecast</button><span id="job-status" role="status" aria-live="polite"></span></div>
+  </section>
+  <section class="eval-panel"><p class="eyebrow">SAVED WORK</p><h2>Explanation history</h2><div id="history-list" class="eval-history">Loading</div></section>
+  <div id="results" hidden>
+    <section class="eval-panel"><div class="section-heading"><div><p class="eyebrow">02 / OVERVIEW</p><h2>What the evidence shows</h2></div><a id="download-link" class="btn-secondary-agent" href="#">Download JSON report</a></div><div id="overview" class="xai-grid"></div><p class="eval-note">Forecast reliability and explanation quality are separate assessments.</p></section>
+    <section class="eval-panel"><p class="eyebrow">03 / MODEL SELECTION</p><h2>Why this model was chosen</h2><p id="selection"></p><div class="eval-table-wrap"><table><thead><tr><th>Model</th><th>Status</th><th>RMSE</th><th>Rank</th><th>Reason</th></tr></thead><tbody id="leaderboard"></tbody></table></div></section>
+    <section class="eval-panel"><p class="eyebrow">04 / MODEL</p><h2>Forecast construction</h2><p id="construction"></p><div id="parameters"></div><div id="references"></div></section>
+    <section class="eval-panel"><p class="eyebrow">05 / DATA</p><h2>Preprocessing and historical structure</h2><div id="preprocessing"></div><div id="decomposition"></div></section>
+    <section class="eval-panel"><p class="eyebrow">06 / EVALUATION</p><h2>Reliability and decision</h2><div id="evaluation"></div></section>
+    <section class="eval-panel"><p class="eyebrow">07 / METHODS</p><h2>Method selection and limits</h2><div class="eval-table-wrap"><table><thead><tr><th>Method</th><th>Applicable</th><th>Result</th><th>Reason</th></tr></thead><tbody id="methods"></tbody></table></div><div id="quality"></div><div id="limitations"></div></section>
+    <section class="eval-panel" id="scenario-panel" hidden><p class="eyebrow">08 / HYPOTHETICAL SCENARIO</p><h2>Change a historical observation</h2><p>For a validated Seasonal Naive forecast, change the referenced observation and replay its saved repetition rule. This is a model response, not a causal claim.</p>
+      <div class="eval-form-grid"><label>Forecast step<input id="scenario-step" type="number" min="1" value="1"></label><label>Change in referenced value<input id="scenario-delta" type="number" step="any" value="1"></label></div>
+      <button id="scenario-button" class="btn btn-primary" type="button">Run scenario</button><div id="scenario-result" role="status" aria-live="polite"></div>
+    </section>
+  </div>
+</main>
+<script src="/js/api.js"></script><script src="/js/xai.js"></script>
+</body></html>

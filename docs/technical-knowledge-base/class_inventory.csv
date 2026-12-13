@@ -1,0 +1,43 @@
+file,line,class,bases,docstring
+agents/business_intelligence/service.py,62,SourceRequest,BaseModel,
+agents/business_intelligence/service.py,76,AnalysisRequest,SourceRequest,
+agents/business_intelligence/service.py,81,ColumnRequest,SourceRequest,
+agents/business_intelligence/service.py,85,RelationshipRequest,SourceRequest,
+agents/business_intelligence/service.py,90,QuestionRequest,SourceRequest,
+agents/business_intelligence/service.py,95,ScenarioRequest,SourceRequest,
+agents/business_intelligence/service.py,100,KpiRequest,SourceRequest,
+agents/business_intelligence/service.py,104,DecisionRequest,BaseModel,
+agents/business_intelligence/service.py,109,OptimizeRequest,BaseModel,
+agents/business_intelligence/service.py,116,AhpRequest,BaseModel,
+agents/business_intelligence/service.py,121,SimulationRequest,BaseModel,
+agents/business_intelligence/test_analysis.py,12,BusinessIntelligenceTests,unittest.TestCase,
+agents/evaluation/model_registry.py,15,ModelSpec,,
+agents/evaluation/service.py,13,EvaluationRequest,BaseModel,
+agents/evaluation/test_evaluation.py,15,MetricsTests,unittest.TestCase,
+agents/evaluation/test_evaluation.py,81,PipelineTests,unittest.TestCase,
+agents/evaluation/test_generalization.py,36,GeneralizationTests,unittest.TestCase,
+agents/forecasting/models.py,20,BaseModelWrapper,ABC,Common interface for all time-series forecasting model wrappers.
+agents/forecasting/models.py,61,SeasonalNaiveWrapper,BaseModelWrapper,Seasonal Naive baseline model.
+agents/forecasting/models.py,132,ETSWrapper,BaseModelWrapper,"ETS (Error, Trend, Seasonal) exponential smoothing model using statsmodels."
+agents/forecasting/models.py,239,ARIMAWrapper,BaseModelWrapper,ARIMA / SARIMA model using statsmodels SARIMAX with AIC-based order search.
+agents/forecasting/models.py,333,ProphetWrapper,BaseModelWrapper,Facebook Prophet model wrapper for trend + seasonality forecasting.
+agents/forecasting/models.py,415,LightGBMWrapper,BaseModelWrapper,LightGBM gradient boosted regression with strictly backward-looking engineered features:
+agents/forecasting/models.py,564,ThetaWrapper,BaseModelWrapper,Theta method time-series forecasting model from statsmodels.
+agents/forecasting/models.py,612,LSTMWrapper,BaseModelWrapper,"Univariate, chronological one-step LSTM with recursive multi-step inference."
+agents/forecasting/models.py,660,Network,nn.Module,
+agents/forecasting/pipeline.py,35,ForecastingPipeline,,
+agents/forecasting/service.py,63,PrecheckRequest,BaseModel,
+agents/forecasting/service.py,70,ForecastRequest,BaseModel,
+agents/forecasting/test_lstm.py,16,LSTMIntegrationTests,unittest.TestCase,
+agents/forecasting/test_pipeline.py,37,TestForecastingAgent,unittest.TestCase,
+agents/forecasting/test_refinement.py,16,ForecastRefinementTests,unittest.TestCase,
+agents/preprocessing/pipeline.py,55,PreprocessingPipeline,,
+agents/preprocessing/service.py,35,SheetsRequest,BaseModel,
+agents/preprocessing/service.py,39,ProfileRequest,BaseModel,
+agents/preprocessing/service.py,44,ProcessRequest,BaseModel,
+agents/preprocessing/test_intelligence.py,17,IntelligenceScenarios,unittest.TestCase,
+agents/preprocessing/test_pipeline.py,17,TestPreprocessingPipeline,unittest.TestCase,
+agents/xai/pipeline.py,211,Network,nn.Module,
+agents/xai/service.py,20,ExplainRequest,BaseModel,
+agents/xai/service.py,33,ExperimentRequest,BaseModel,
+agents/xai/test_pipeline.py,12,XaiPipelineTests,unittest.TestCase,

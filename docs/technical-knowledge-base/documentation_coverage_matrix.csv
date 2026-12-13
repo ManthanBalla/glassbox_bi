@@ -1,0 +1,88 @@
+file,type,section,documentation_status,note
+agents/business_intelligence/analysis.py,.py,business_intelligence,Partially documented,Source cited in a chapter; detailed review still required.
+agents/business_intelligence/decisions.py,.py,business_intelligence,Partially documented,Source cited in a chapter; detailed review still required.
+agents/business_intelligence/questions.py,.py,business_intelligence,Partially documented,Source cited in a chapter; detailed review still required.
+agents/business_intelligence/service.py,.py,business_intelligence,Partially documented,Source cited in a chapter; detailed review still required.
+agents/business_intelligence/test_analysis.py,.py,business_intelligence,Not documented,Inventory only; no chapter citation found.
+agents/evaluation/diagnostics.py,.py,evaluation,Partially documented,Source cited in a chapter; detailed review still required.
+agents/evaluation/metrics.py,.py,evaluation,Partially documented,Source cited in a chapter; detailed review still required.
+agents/evaluation/model_registry.py,.py,evaluation,Not documented,Inventory only; no chapter citation found.
+agents/evaluation/pipeline.py,.py,evaluation,Partially documented,Source cited in a chapter; detailed review still required.
+agents/evaluation/policy.py,.py,evaluation,Partially documented,Source cited in a chapter; detailed review still required.
+agents/evaluation/service.py,.py,evaluation,Partially documented,Source cited in a chapter; detailed review still required.
+agents/evaluation/test_evaluation.py,.py,evaluation,Not documented,Inventory only; no chapter citation found.
+agents/evaluation/test_generalization.py,.py,evaluation,Not documented,Inventory only; no chapter citation found.
+agents/evaluation/validation.py,.py,evaluation,Not documented,Inventory only; no chapter citation found.
+agents/forecasting/metrics.py,.py,forecasting,Partially documented,Source cited in a chapter; detailed review still required.
+agents/forecasting/models.py,.py,forecasting,Partially documented,Source cited in a chapter; detailed review still required.
+agents/forecasting/pipeline.py,.py,forecasting,Partially documented,Source cited in a chapter; detailed review still required.
+agents/forecasting/service.py,.py,forecasting,Partially documented,Source cited in a chapter; detailed review still required.
+agents/forecasting/test_lstm.py,.py,forecasting,Not documented,Inventory only; no chapter citation found.
+agents/forecasting/test_pipeline.py,.py,forecasting,Not documented,Inventory only; no chapter citation found.
+agents/forecasting/test_refinement.py,.py,forecasting,Not documented,Inventory only; no chapter citation found.
+agents/preprocessing/formulas.py,.py,preprocessing,Partially documented,Source cited in a chapter; detailed review still required.
+agents/preprocessing/intelligence.py,.py,preprocessing,Not documented,Inventory only; no chapter citation found.
+agents/preprocessing/pipeline.py,.py,preprocessing,Partially documented,Source cited in a chapter; detailed review still required.
+agents/preprocessing/service.py,.py,preprocessing,Partially documented,Source cited in a chapter; detailed review still required.
+agents/preprocessing/test_intelligence.py,.py,preprocessing,Not documented,Inventory only; no chapter citation found.
+agents/preprocessing/test_pipeline.py,.py,preprocessing,Not documented,Inventory only; no chapter citation found.
+agents/xai/pipeline.py,.py,xai,Partially documented,Source cited in a chapter; detailed review still required.
+agents/xai/service.py,.py,xai,Partially documented,Source cited in a chapter; detailed review still required.
+agents/xai/test_pipeline.py,.py,xai,Not documented,Inventory only; no chapter citation found.
+public/agents/bi.html,.html,public,Not documented,Inventory only; no chapter citation found.
+public/agents/evaluation.html,.html,public,Not documented,Inventory only; no chapter citation found.
+public/agents/forecasting.html,.html,public,Not documented,Inventory only; no chapter citation found.
+public/agents/preprocessing.html,.html,public,Not documented,Inventory only; no chapter citation found.
+public/agents/xai.html,.html,public,Not documented,Inventory only; no chapter citation found.
+public/css/auth.css,.css,public,Not documented,Inventory only; no chapter citation found.
+public/css/bi.css,.css,public,Not documented,Inventory only; no chapter citation found.
+public/css/dashboard.css,.css,public,Not documented,Inventory only; no chapter citation found.
+public/css/evaluation.css,.css,public,Not documented,Inventory only; no chapter citation found.
+public/css/forecasting.css,.css,public,Not documented,Inventory only; no chapter citation found.
+public/css/global.css,.css,public,Not documented,Inventory only; no chapter citation found.
+public/css/preprocessing.css,.css,public,Not documented,Inventory only; no chapter citation found.
+public/css/variables.css,.css,public,Not documented,Inventory only; no chapter citation found.
+public/css/xai.css,.css,public,Not documented,Inventory only; no chapter citation found.
+public/dashboard.html,.html,public,Not documented,Inventory only; no chapter citation found.
+public/forgot-password.html,.html,public,Not documented,Inventory only; no chapter citation found.
+public/index.html,.html,public,Not documented,Inventory only; no chapter citation found.
+public/js/api.js,.js,public,Partially documented,Source cited in a chapter; detailed review still required.
+public/js/auth.js,.js,public,Not documented,Inventory only; no chapter citation found.
+public/js/bi.js,.js,public,Not documented,Inventory only; no chapter citation found.
+public/js/dashboard.js,.js,public,Not documented,Inventory only; no chapter citation found.
+public/js/evaluation.js,.js,public,Not documented,Inventory only; no chapter citation found.
+public/js/forecasting.js,.js,public,Not documented,Inventory only; no chapter citation found.
+public/js/preprocessing.js,.js,public,Not documented,Inventory only; no chapter citation found.
+public/js/xai.js,.js,public,Not documented,Inventory only; no chapter citation found.
+public/login.html,.html,public,Not documented,Inventory only; no chapter citation found.
+public/register.html,.html,public,Not documented,Inventory only; no chapter citation found.
+public/reset-password.html,.html,public,Not documented,Inventory only; no chapter citation found.
+server/db.js,.js,server,Partially documented,Source cited in a chapter; detailed review still required.
+server/middleware/auth.js,.js,server,Partially documented,Source cited in a chapter; detailed review still required.
+server/middleware/csrf.js,.js,server,Partially documented,Source cited in a chapter; detailed review still required.
+server/middleware/rateLimiter.js,.js,server,Partially documented,Source cited in a chapter; detailed review still required.
+server/routes/auth.js,.js,server,Partially documented,Source cited in a chapter; detailed review still required.
+server/routes/businessIntelligence.js,.js,server,Partially documented,Source cited in a chapter; detailed review still required.
+server/routes/datasets.js,.js,server,Partially documented,Source cited in a chapter; detailed review still required.
+server/routes/evaluation.js,.js,server,Partially documented,Source cited in a chapter; detailed review still required.
+server/routes/forecasting.js,.js,server,Partially documented,Source cited in a chapter; detailed review still required.
+server/routes/preprocessing.js,.js,server,Partially documented,Source cited in a chapter; detailed review still required.
+server/routes/xai.js,.js,server,Partially documented,Source cited in a chapter; detailed review still required.
+server/scripts/checkTables.js,.js,server,Not documented,Inventory only; no chapter citation found.
+server/scripts/initPostgres.js,.js,server,Not documented,Inventory only; no chapter citation found.
+server/scripts/migrations/002_preprocessing_agent.sql,.sql,server,Not documented,Inventory only; no chapter citation found.
+server/scripts/migrations/003_forecasting_agent.sql,.sql,server,Not documented,Inventory only; no chapter citation found.
+server/scripts/migrations/004_evaluation_agent.sql,.sql,server,Not documented,Inventory only; no chapter citation found.
+server/scripts/runAllTests.js,.js,server,Not documented,Inventory only; no chapter citation found.
+server/scripts/schema.sql,.sql,server,Partially documented,Source cited in a chapter; detailed review still required.
+server/scripts/startAll.js,.js,server,Partially documented,Source cited in a chapter; detailed review still required.
+server/scripts/test-bi-gateway.js,.js,server,Partially documented,Source cited in a chapter; detailed review still required.
+server/scripts/test-e2e.js,.js,server,Not documented,Inventory only; no chapter citation found.
+server/scripts/test-evaluation-gateway.js,.js,server,Partially documented,Source cited in a chapter; detailed review still required.
+server/scripts/test-forecasting-e2e.js,.js,server,Not documented,Inventory only; no chapter citation found.
+server/scripts/test-preprocessing-e2e.js,.js,server,Not documented,Inventory only; no chapter citation found.
+server/scripts/test-sqlite-adapter.js,.js,server,Partially documented,Source cited in a chapter; detailed review still required.
+server/scripts/test-sqlite-workflow.js,.js,server,Not documented,Inventory only; no chapter citation found.
+server/scripts/test-xai-gateway.js,.js,server,Partially documented,Source cited in a chapter; detailed review still required.
+server/server.js,.js,server,Partially documented,Source cited in a chapter; detailed review still required.
+server/services/email.js,.js,server,Not documented,Inventory only; no chapter citation found.

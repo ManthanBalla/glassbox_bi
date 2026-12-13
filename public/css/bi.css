@@ -1,0 +1,7 @@
+.bi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin:16px 0}
+.bi-card{border:1px solid #d7e5e5;background:#f8fbfc;border-radius:10px;padding:16px;overflow-wrap:anywhere}
+.bi-card small{display:block;color:#50636e;margin-bottom:5px}.bi-card strong{font-size:1.1rem}
+.bi-controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0}.bi-controls input{min-width:240px;flex:1}.bi-controls select{min-width:180px}
+.bi-conversation{display:grid;gap:10px;margin-top:16px}.bi-message{border:1px solid #d7e5e5;border-radius:10px;padding:12px;white-space:pre-wrap}
+.bi-message.question{background:#f3f8ff}.bi-message.answer{background:#f7faf8}.bi-note{color:#526775;font-size:.9rem}
+.eval-panel textarea{width:100%;margin:8px 0 14px}.eval-panel table td{vertical-align:top}

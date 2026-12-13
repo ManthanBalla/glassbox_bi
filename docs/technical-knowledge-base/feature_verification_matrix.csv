@@ -1,0 +1,26 @@
+agent,feature,status,source,verification,limitation
+Shared,Express gateway,Implemented but not verified,server/server.js:60,Source inspected,Full API execution pending
+Shared,PostgreSQL schema,Implemented but not verified,server/scripts/schema.sql:3,Source inspected,No live PostgreSQL test run
+Shared,SQLite adapter,Implemented and verified,server/db.js:17,Four adapter tests passed,Only adapter binds tested
+Shared,JWT authentication,Implemented but not verified,server/middleware/auth.js:5,Source inspected,Development fallback secret exists
+Shared,CSRF double-submit check,Implemented but not verified,server/middleware/csrf.js:11,Source inspected,No request test run
+Preprocessing,Ten-step pipeline,Implemented but not verified,agents/preprocessing/pipeline.py:793,Source inspected,No full execution here
+Preprocessing,Data quality score,Implemented but not verified,agents/preprocessing/formulas.py:11,Formula inspected,No Python test run
+Preprocessing,Observed evaluation source,Implemented but not verified,agents/preprocessing/pipeline.py:838,Source inspected,Only selected processed jobs have it
+Forecasting,Seven model portfolio,Implemented but not verified,agents/forecasting/pipeline.py:495,Source inspected,Python dependencies unavailable here
+Forecasting,Chronological holdout,Implemented but not verified,agents/forecasting/pipeline.py:440,Source inspected,No current run executed
+Forecasting,Winner refit,Implemented but not verified,agents/forecasting/pipeline.py:661,Source inspected,No current run executed
+Evaluation,Rolling-origin validation,Implemented but not verified,agents/evaluation/pipeline.py:41,Source inspected,Requires original source and enough folds
+Evaluation,Reliability index,Implemented but not verified,agents/evaluation/pipeline.py:154,Formula inspected,Engineering index not probability
+Evaluation,Decision gates,Implemented but not verified,agents/evaluation/pipeline.py:242,Source inspected,No current run executed
+XAI,Model-native explanations,Implemented but not verified,agents/xai/pipeline.py:40,Source inspected,Depth varies by model
+XAI,LightGBM native contributions,Implemented but not verified,agents/xai/pipeline.py:134,Source inspected,Conditional on saved model replay
+XAI,LSTM integrated gradients,Implemented but not verified,agents/xai/pipeline.py:192,Source inspected,Conditional on network replay
+XAI,LIME,Unsupported,agents/xai/pipeline.py:286,Registry inspected,Marked unavailable
+XAI,TimeSHAP,Unsupported,agents/xai/pipeline.py:286,Registry inspected,Marked unavailable
+XAI,Explanation quality numeric score,Not implemented,agents/xai/pipeline.py:391,Report construction inspected,Explicitly not scored
+BI,Dataset overview,Implemented but not verified,agents/business_intelligence/analysis.py:183,Source inspected,Python test blocked by missing pandas
+BI,Allowlisted questions,Implemented but not verified,agents/business_intelligence/questions.py:15,Source inspected,Arbitrary language unsupported
+BI,Weighted decision,Implemented but not verified,agents/business_intelligence/decisions.py:70,Source inspected,Requires user preferences
+BI,Linear optimization,Implemented but not verified,agents/business_intelligence/decisions.py:102,Source inspected,Continuous linear variables only
+BI,Monte Carlo,Implemented but not verified,agents/business_intelligence/decisions.py:193,Source inspected,Input distributions supplied by user

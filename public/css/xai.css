@@ -1,0 +1,4 @@
+.xai-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin:18px 0}
+.xai-stat{padding:16px;border:1px solid #dce5e8;border-radius:10px;background:#f8fbfc}
+.xai-stat small{display:block;color:#51646f;margin-bottom:5px}.xai-stat strong{font-size:1.05rem;overflow-wrap:anywhere}
+.eval-panel table td{vertical-align:top}.xai-list{padding-left:20px}.xai-list li{margin:7px 0}
