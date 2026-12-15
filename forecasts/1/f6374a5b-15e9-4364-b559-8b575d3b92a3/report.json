@@ -1,0 +1,994 @@
+{
+  "job_id": "f6374a5b-15e9-4364-b559-8b575d3b92a3",
+  "user_id": "1",
+  "dataset_file": "cleaned_data.csv",
+  "date_column": "date",
+  "target_column": "weekly_sales",
+  "frequency": "W",
+  "seasonal_period": 52,
+  "total_observations": 143,
+  "train_observations": 131,
+  "holdout_observations": 12,
+  "holdout_observed_targets": 12,
+  "horizon": 12,
+  "requested_horizon": 12,
+  "holdout_percent": 0.2,
+  "confidence_levels": [
+    0.8,
+    0.95
+  ],
+  "selected_models": [
+    "Seasonal Naive",
+    "ETS (Exponential Smoothing)",
+    "ARIMA / SARIMA",
+    "Prophet",
+    "LightGBM",
+    "LSTM",
+    "Theta"
+  ],
+  "ranking_metric": "rmse",
+  "winner_model": "ETS (Exponential Smoothing)",
+  "warnings": [],
+  "validation": {
+    "status": "pass",
+    "is_valid": true,
+    "total_rows": 143,
+    "seasonal_period": 52,
+    "suggested_horizon": 12,
+    "errors": [],
+    "warnings": [],
+    "checks": {
+      "valid_dates": true,
+      "unique_dates": true,
+      "regular_frequency": true,
+      "missing_periods": 0,
+      "complete_target": true,
+      "target_variation": true,
+      "sufficient_history": true
+    },
+    "horizon_adjusted": false,
+    "requested_horizon": 12,
+    "effective_horizon": 12
+  },
+  "evaluation_preprocessing": "Holdout evaluation uses observed targets from evaluation_source.csv. Imputation and optional capping are fitted on training dates only; missing holdout targets are excluded from scoring.",
+  "preprocessing_contract": {
+    "date_column": "date",
+    "target_column": "weekly_sales",
+    "frequency": "W",
+    "target_type": "numeric",
+    "date_start": "2010-02-07",
+    "date_end": "2012-10-28",
+    "observations": 143,
+    "business_dimensions": [
+      "store"
+    ],
+    "forecast_readiness": 96,
+    "version": 1
+  },
+  "model_leaderboard": [
+    {
+      "model_name": "Seasonal Naive",
+      "status": "ok",
+      "skip_reason": null,
+      "mae": 974641.6183,
+      "rmse": 1160987.1159,
+      "mape": 2.1171,
+      "smape": 2.1471,
+      "mase": 0.6487,
+      "beats_baseline": true,
+      "train_seconds": 0.001,
+      "hyperparameters": {
+        "seasonal_period": 52,
+        "baseline_type": "seasonal_naive"
+      },
+      "rank": 4
+    },
+    {
+      "model_name": "ETS (Exponential Smoothing)",
+      "status": "ok",
+      "skip_reason": null,
+      "mae": 722921.2002,
+      "rmse": 898502.4208,
+      "mape": 1.5597,
+      "smape": 1.5734,
+      "mase": 0.4811,
+      "beats_baseline": true,
+      "train_seconds": 1.111,
+      "hyperparameters": {
+        "trend": "add",
+        "seasonal": "add",
+        "seasonal_period": 52,
+        "smoothing_level": 0.073705,
+        "smoothing_trend": 0.022356,
+        "smoothing_seasonal": 0.1274
+      },
+      "rank": 1
+    },
+    {
+      "model_name": "ARIMA / SARIMA",
+      "status": "ok",
+      "skip_reason": null,
+      "mae": 1281703.3632,
+      "rmse": 1480969.4816,
+      "mape": 2.7752,
+      "smape": 2.8279,
+      "mase": 0.853,
+      "beats_baseline": true,
+      "train_seconds": 129.76,
+      "hyperparameters": {
+        "order": [
+          0,
+          1,
+          1
+        ],
+        "seasonal_order": [
+          0,
+          1,
+          1,
+          52
+        ],
+        "aic": 2504.71
+      },
+      "rank": 6
+    },
+    {
+      "model_name": "Prophet",
+      "status": "ok",
+      "skip_reason": null,
+      "mae": 836318.9668,
+      "rmse": 1083581.2211,
+      "mape": 1.7882,
+      "smape": 1.8097,
+      "mase": 0.5566,
+      "beats_baseline": true,
+      "train_seconds": 2.316,
+      "hyperparameters": {
+        "yearly_seasonality": true,
+        "weekly_seasonality": false,
+        "changepoint_prior_scale": 0.05
+      },
+      "rank": 3
+    },
+    {
+      "model_name": "LightGBM",
+      "status": "ok",
+      "skip_reason": null,
+      "mae": 1103889.4591,
+      "rmse": 1273626.5121,
+      "mape": 2.3823,
+      "smape": 2.3721,
+      "mase": 0.7347,
+      "beats_baseline": true,
+      "train_seconds": 1.171,
+      "hyperparameters": {
+        "n_estimators": 100,
+        "learning_rate": 0.05,
+        "num_leaves": 15,
+        "features_engineered": [
+          "lag_1",
+          "lag_2",
+          "lag_3",
+          "lag_m",
+          "roll_mean_3",
+          "roll_std_3",
+          "time_index",
+          "month",
+          "quarter",
+          "dayofweek",
+          "is_month_end"
+        ]
+      },
+      "rank": 5
+    },
+    {
+      "model_name": "LSTM",
+      "status": "ok",
+      "skip_reason": null,
+      "mae": 1432178.2651,
+      "rmse": 1620381.018,
+      "mape": 3.1444,
+      "smape": 3.1058,
+      "mase": 0.9532,
+      "beats_baseline": true,
+      "train_seconds": 7.05,
+      "hyperparameters": {
+        "framework": "PyTorch",
+        "lookback": 24,
+        "hidden_size": 16,
+        "layers": 1,
+        "epochs": 35,
+        "batch_size": 16,
+        "optimizer": "Adam",
+        "loss": "MSE",
+        "learning_rate": 0.01,
+        "scaling": "training_series_standardization",
+        "device": "cpu"
+      },
+      "rank": 7
+    },
+    {
+      "model_name": "Theta",
+      "status": "ok",
+      "skip_reason": null,
+      "mae": 694494.4668,
+      "rmse": 931629.6263,
+      "mape": 1.5087,
+      "smape": 1.5293,
+      "mase": 0.4622,
+      "beats_baseline": true,
+      "train_seconds": 0.125,
+      "hyperparameters": {
+        "period": 52,
+        "deseasonalize": true
+      },
+      "rank": 2
+    }
+  ],
+  "winner_evidence": {
+    "metric": "rmse",
+    "winner_score": 898502.4208,
+    "runner_up": "Theta",
+    "runner_up_score": 931629.6263,
+    "runner_up_improvement_percent": 3.56,
+    "baseline_score": 1160987.1159,
+    "baseline_improvement_percent": 22.61
+  },
+  "baseline_comparison": {
+    "model": "Seasonal Naive",
+    "score": 1160987.1159,
+    "improvement_percent": 22.61
+  },
+  "eligibility_decisions": {
+    "Seasonal Naive": {
+      "eligible": true,
+      "status": "ok",
+      "reason": "Baseline model repeats the previous seasonal cycle (period m=52). Always eligible."
+    },
+    "ETS (Exponential Smoothing)": {
+      "eligible": true,
+      "status": "ok",
+      "reason": "Eligible: 143 rows provide at least 2 full seasonal cycles (104 needed) for additive trend and seasonal components."
+    },
+    "ARIMA / SARIMA": {
+      "eligible": true,
+      "status": "ok",
+      "reason": "Eligible: 143 observations sufficient for seasonal SARIMA order search."
+    },
+    "Prophet": {
+      "eligible": true,
+      "status": "ok",
+      "reason": "Eligible: 143 observations sufficient to model Bayesian trend and seasonal components."
+    },
+    "LightGBM": {
+      "eligible": true,
+      "status": "ok",
+      "reason": "Eligible: 143 observations sufficient for recursive gradient boosting with engineered lag and rolling features."
+    },
+    "LSTM": {
+      "eligible": true,
+      "status": "ok",
+      "reason": "Eligible: 131 chronological training observations support a 24-step window and at least 12 training targets."
+    },
+    "Theta": {
+      "eligible": true,
+      "status": "ok",
+      "reason": "Eligible: decomposing series into dual curvature and trend lines with period m=52."
+    }
+  },
+  "features_engineered": [
+    "lag_1 (y_{t-1})",
+    "lag_2 (y_{t-2})",
+    "lag_3 (y_{t-3})",
+    "lag_m (y_{t-52})",
+    "roll_mean_3 (backward 3-period rolling average on y_{t-1})",
+    "roll_std_3 (backward 3-period rolling std on y_{t-1})",
+    "calendar_month (1-12)",
+    "calendar_quarter (1-4)",
+    "calendar_dayofweek (0-6)",
+    "is_month_end (binary indicator)",
+    "time_index (monotonically increasing integer)"
+  ],
+  "split_info": {
+    "train_start": "2010-02-07T00:00:00",
+    "train_end": "2012-08-05T00:00:00",
+    "holdout_start": "2012-08-12T00:00:00",
+    "holdout_end": "2012-10-28T00:00:00"
+  },
+  "audit_actions": [
+    {
+      "step_order": 1,
+      "step_name": "LOAD",
+      "model_name": null,
+      "action": "dataset_loaded",
+      "description": "Loaded cleaned time-series dataset with 143 observations from 2010-02-07 to 2012-10-28 at frequency 'W'.",
+      "timestamp": 1797261347.0487132
+    },
+    {
+      "step_order": 2,
+      "step_name": "TIME_SERIES_VALIDATION",
+      "model_name": null,
+      "action": "validation_passed",
+      "description": "Time-series validation completed for 143 chronological observations.",
+      "timestamp": 1797261347.0584385
+    },
+    {
+      "step_order": 3,
+      "step_name": "MODEL_ELIGIBILITY",
+      "model_name": "Seasonal Naive",
+      "action": "model_eligible",
+      "description": "Baseline model repeats the previous seasonal cycle (period m=52). Always eligible.",
+      "timestamp": 1797261347.0614047
+    },
+    {
+      "step_order": 4,
+      "step_name": "MODEL_ELIGIBILITY",
+      "model_name": "ETS (Exponential Smoothing)",
+      "action": "model_eligible",
+      "description": "Eligible: 143 rows provide at least 2 full seasonal cycles (104 needed) for additive trend and seasonal components.",
+      "timestamp": 1797261347.0616834
+    },
+    {
+      "step_order": 5,
+      "step_name": "MODEL_ELIGIBILITY",
+      "model_name": "ARIMA / SARIMA",
+      "action": "model_eligible",
+      "description": "Eligible: 143 observations sufficient for seasonal SARIMA order search.",
+      "timestamp": 1797261347.0619612
+    },
+    {
+      "step_order": 6,
+      "step_name": "MODEL_ELIGIBILITY",
+      "model_name": "Prophet",
+      "action": "model_eligible",
+      "description": "Eligible: 143 observations sufficient to model Bayesian trend and seasonal components.",
+      "timestamp": 1797261347.0621352
+    },
+    {
+      "step_order": 7,
+      "step_name": "MODEL_ELIGIBILITY",
+      "model_name": "LightGBM",
+      "action": "model_eligible",
+      "description": "Eligible: 143 observations sufficient for recursive gradient boosting with engineered lag and rolling features.",
+      "timestamp": 1797261347.0623186
+    },
+    {
+      "step_order": 8,
+      "step_name": "MODEL_ELIGIBILITY",
+      "model_name": "LSTM",
+      "action": "model_eligible",
+      "description": "Eligible: 131 chronological training observations support a 24-step window and at least 12 training targets.",
+      "timestamp": 1797261347.0624776
+    },
+    {
+      "step_order": 9,
+      "step_name": "MODEL_ELIGIBILITY",
+      "model_name": "Theta",
+      "action": "model_eligible",
+      "description": "Eligible: decomposing series into dual curvature and trend lines with period m=52.",
+      "timestamp": 1797261347.0626736
+    },
+    {
+      "step_order": 10,
+      "step_name": "FEATURE_ENGINEERING",
+      "model_name": "LightGBM",
+      "action": "features_described",
+      "description": "LightGBM will use backward-looking lag, rolling, and calendar features.",
+      "timestamp": 1797261347.062939
+    },
+    {
+      "step_order": 11,
+      "step_name": "EVALUATION_PREPROCESSING",
+      "model_name": null,
+      "action": "train_only",
+      "description": "Holdout evaluation uses observed targets from evaluation_source.csv. Imputation and optional capping are fitted on training dates only; missing holdout targets are excluded from scoring.",
+      "timestamp": 1797261347.0978408
+    },
+    {
+      "step_order": 12,
+      "step_name": "CHRONOLOGICAL_SPLIT",
+      "model_name": null,
+      "action": "dataset_split",
+      "description": "Chronological holdout split: 131 training periods (2010-02-07T00:00:00 to 2012-08-05T00:00:00) and 12 holdout evaluation periods (2012-08-12T00:00:00 to 2012-10-28T00:00:00). No data shuffled.",
+      "timestamp": 1797261347.0986419
+    },
+    {
+      "step_order": 13,
+      "step_name": "TRAIN_AND_EVALUATE",
+      "model_name": "Seasonal Naive",
+      "action": "model_evaluated",
+      "description": "Seasonal Naive trained in 0.0s. Holdout RMSE: 1160987.1159, MAE: 974641.6183, sMAPE: 2.1471%, MASE 0.6487 (beats baseline).",
+      "timestamp": 1797261347.104591
+    },
+    {
+      "step_order": 14,
+      "step_name": "TRAIN_AND_EVALUATE",
+      "model_name": "ETS (Exponential Smoothing)",
+      "action": "model_evaluated",
+      "description": "ETS (Exponential Smoothing) trained in 1.11s. Holdout RMSE: 898502.4208, MAE: 722921.2002, sMAPE: 1.5734%, MASE 0.4811 (beats baseline).",
+      "timestamp": 1797261348.2162762
+    },
+    {
+      "step_order": 15,
+      "step_name": "TRAIN_AND_EVALUATE",
+      "model_name": "ARIMA / SARIMA",
+      "action": "model_evaluated",
+      "description": "ARIMA / SARIMA trained in 129.76s. Holdout RMSE: 1480969.4816, MAE: 1281703.3632, sMAPE: 2.8279%, MASE 0.853 (beats baseline).",
+      "timestamp": 1797261477.977248
+    },
+    {
+      "step_order": 16,
+      "step_name": "TRAIN_AND_EVALUATE",
+      "model_name": "Prophet",
+      "action": "model_evaluated",
+      "description": "Prophet trained in 2.32s. Holdout RMSE: 1083581.2211, MAE: 836318.9668, sMAPE: 1.8097%, MASE 0.5566 (beats baseline).",
+      "timestamp": 1797261480.2938497
+    },
+    {
+      "step_order": 17,
+      "step_name": "TRAIN_AND_EVALUATE",
+      "model_name": "LightGBM",
+      "action": "model_evaluated",
+      "description": "LightGBM trained in 1.17s. Holdout RMSE: 1273626.5121, MAE: 1103889.4591, sMAPE: 2.3721%, MASE 0.7347 (beats baseline).",
+      "timestamp": 1797261481.4656143
+    },
+    {
+      "step_order": 18,
+      "step_name": "TRAIN_AND_EVALUATE",
+      "model_name": "LSTM",
+      "action": "model_evaluated",
+      "description": "LSTM trained in 7.05s. Holdout RMSE: 1620381.018, MAE: 1432178.2651, sMAPE: 3.1058%, MASE 0.9532 (beats baseline).",
+      "timestamp": 1797261488.5161703
+    },
+    {
+      "step_order": 19,
+      "step_name": "TRAIN_AND_EVALUATE",
+      "model_name": "Theta",
+      "action": "model_evaluated",
+      "description": "Theta trained in 0.13s. Holdout RMSE: 931629.6263, MAE: 694494.4668, sMAPE: 1.5293%, MASE 0.4622 (beats baseline).",
+      "timestamp": 1797261488.6416907
+    },
+    {
+      "step_order": 20,
+      "step_name": "MODEL_SELECTION",
+      "model_name": "ETS (Exponential Smoothing)",
+      "action": "winner_selected",
+      "description": "ETS (Exponential Smoothing) achieved the best holdout performance with RMSE 898502.4208 (MASE: 0.4811), ranking 1st of 7 successfully evaluated models.",
+      "timestamp": 1797261488.6430604
+    },
+    {
+      "step_order": 21,
+      "step_name": "REFIT_AND_FORECAST",
+      "model_name": "ETS (Exponential Smoothing)",
+      "action": "forecast_generated",
+      "description": "Refit ETS (Exponential Smoothing) on all 143 observations in 0.08s. Generated 12-step future forecast with 80%, 95% prediction intervals.",
+      "timestamp": 1797261488.7318788
+    },
+    {
+      "step_order": 22,
+      "step_name": "EXPORT",
+      "model_name": null,
+      "action": "artifacts_saved",
+      "description": "Exported forecast.csv (12 periods), holdout_predictions.csv, report.json, forecast_metadata.json, and winning model artifacts.",
+      "timestamp": 1797261488.7431762
+    }
+  ],
+  "forecast_configuration": {
+    "winning_model": "ETS (Exponential Smoothing)",
+    "ranking_metric": "rmse",
+    "selected_models": [
+      "Seasonal Naive",
+      "ETS (Exponential Smoothing)",
+      "ARIMA / SARIMA",
+      "Prophet",
+      "LightGBM",
+      "LSTM",
+      "Theta"
+    ],
+    "prediction_levels": [
+      0.8,
+      0.95
+    ],
+    "requested_horizon": 12,
+    "effective_horizon": 12,
+    "holdout_percent": 0.2,
+    "evaluation_preprocessing": "Holdout evaluation uses observed targets from evaluation_source.csv. Imputation and optional capping are fitted on training dates only; missing holdout targets are excluded from scoring.",
+    "preprocessing_contract": {
+      "date_column": "date",
+      "target_column": "weekly_sales",
+      "frequency": "W",
+      "target_type": "numeric",
+      "date_start": "2010-02-07",
+      "date_end": "2012-10-28",
+      "observations": 143,
+      "business_dimensions": [
+        "store"
+      ],
+      "forecast_readiness": 96,
+      "version": 1
+    },
+    "winner_evidence": {
+      "metric": "rmse",
+      "winner_score": 898502.4208,
+      "runner_up": "Theta",
+      "runner_up_score": 931629.6263,
+      "runner_up_improvement_percent": 3.56,
+      "baseline_score": 1160987.1159,
+      "baseline_improvement_percent": 22.61
+    },
+    "model_metadata": {
+      "model_name": "ETS (Exponential Smoothing)",
+      "target_column": "weekly_sales",
+      "date_column": "date",
+      "frequency": "W",
+      "seasonal_period": 52,
+      "features": [
+        "weekly_sales",
+        "date"
+      ],
+      "hyperparameters": {
+        "trend": "add",
+        "seasonal": "add",
+        "seasonal_period": 52,
+        "smoothing_level": 0.070044,
+        "smoothing_trend": 0.026477,
+        "smoothing_seasonal": 0.160575
+      },
+      "created_at": 1797261488.7422662
+    },
+    "warnings": []
+  },
+  "handoff": {
+    "winning_model": "ETS (Exponential Smoothing)",
+    "ranking_metric": "rmse",
+    "leaderboard": [
+      {
+        "model_name": "Seasonal Naive",
+        "status": "ok",
+        "skip_reason": null,
+        "mae": 974641.6183,
+        "rmse": 1160987.1159,
+        "mape": 2.1171,
+        "smape": 2.1471,
+        "mase": 0.6487,
+        "beats_baseline": true,
+        "train_seconds": 0.001,
+        "hyperparameters": {
+          "seasonal_period": 52,
+          "baseline_type": "seasonal_naive"
+        },
+        "rank": 4
+      },
+      {
+        "model_name": "ETS (Exponential Smoothing)",
+        "status": "ok",
+        "skip_reason": null,
+        "mae": 722921.2002,
+        "rmse": 898502.4208,
+        "mape": 1.5597,
+        "smape": 1.5734,
+        "mase": 0.4811,
+        "beats_baseline": true,
+        "train_seconds": 1.111,
+        "hyperparameters": {
+          "trend": "add",
+          "seasonal": "add",
+          "seasonal_period": 52,
+          "smoothing_level": 0.073705,
+          "smoothing_trend": 0.022356,
+          "smoothing_seasonal": 0.1274
+        },
+        "rank": 1
+      },
+      {
+        "model_name": "ARIMA / SARIMA",
+        "status": "ok",
+        "skip_reason": null,
+        "mae": 1281703.3632,
+        "rmse": 1480969.4816,
+        "mape": 2.7752,
+        "smape": 2.8279,
+        "mase": 0.853,
+        "beats_baseline": true,
+        "train_seconds": 129.76,
+        "hyperparameters": {
+          "order": [
+            0,
+            1,
+            1
+          ],
+          "seasonal_order": [
+            0,
+            1,
+            1,
+            52
+          ],
+          "aic": 2504.71
+        },
+        "rank": 6
+      },
+      {
+        "model_name": "Prophet",
+        "status": "ok",
+        "skip_reason": null,
+        "mae": 836318.9668,
+        "rmse": 1083581.2211,
+        "mape": 1.7882,
+        "smape": 1.8097,
+        "mase": 0.5566,
+        "beats_baseline": true,
+        "train_seconds": 2.316,
+        "hyperparameters": {
+          "yearly_seasonality": true,
+          "weekly_seasonality": false,
+          "changepoint_prior_scale": 0.05
+        },
+        "rank": 3
+      },
+      {
+        "model_name": "LightGBM",
+        "status": "ok",
+        "skip_reason": null,
+        "mae": 1103889.4591,
+        "rmse": 1273626.5121,
+        "mape": 2.3823,
+        "smape": 2.3721,
+        "mase": 0.7347,
+        "beats_baseline": true,
+        "train_seconds": 1.171,
+        "hyperparameters": {
+          "n_estimators": 100,
+          "learning_rate": 0.05,
+          "num_leaves": 15,
+          "features_engineered": [
+            "lag_1",
+            "lag_2",
+            "lag_3",
+            "lag_m",
+            "roll_mean_3",
+            "roll_std_3",
+            "time_index",
+            "month",
+            "quarter",
+            "dayofweek",
+            "is_month_end"
+          ]
+        },
+        "rank": 5
+      },
+      {
+        "model_name": "LSTM",
+        "status": "ok",
+        "skip_reason": null,
+        "mae": 1432178.2651,
+        "rmse": 1620381.018,
+        "mape": 3.1444,
+        "smape": 3.1058,
+        "mase": 0.9532,
+        "beats_baseline": true,
+        "train_seconds": 7.05,
+        "hyperparameters": {
+          "framework": "PyTorch",
+          "lookback": 24,
+          "hidden_size": 16,
+          "layers": 1,
+          "epochs": 35,
+          "batch_size": 16,
+          "optimizer": "Adam",
+          "loss": "MSE",
+          "learning_rate": 0.01,
+          "scaling": "training_series_standardization",
+          "device": "cpu"
+        },
+        "rank": 7
+      },
+      {
+        "model_name": "Theta",
+        "status": "ok",
+        "skip_reason": null,
+        "mae": 694494.4668,
+        "rmse": 931629.6263,
+        "mape": 1.5087,
+        "smape": 1.5293,
+        "mase": 0.4622,
+        "beats_baseline": true,
+        "train_seconds": 0.125,
+        "hyperparameters": {
+          "period": 52,
+          "deseasonalize": true
+        },
+        "rank": 2
+      }
+    ],
+    "holdout_predictions": "holdout_predictions.csv",
+    "future_forecast": "forecast.csv",
+    "prediction_intervals": [
+      0.8,
+      0.95
+    ],
+    "model_metadata": {
+      "model_name": "ETS (Exponential Smoothing)",
+      "target_column": "weekly_sales",
+      "date_column": "date",
+      "frequency": "W",
+      "seasonal_period": 52,
+      "features": [
+        "weekly_sales",
+        "date"
+      ],
+      "hyperparameters": {
+        "trend": "add",
+        "seasonal": "add",
+        "seasonal_period": 52,
+        "smoothing_level": 0.070044,
+        "smoothing_trend": 0.026477,
+        "smoothing_seasonal": 0.160575
+      },
+      "created_at": 1797261488.7422662
+    },
+    "decision_log": [
+      {
+        "step_order": 1,
+        "step_name": "LOAD",
+        "model_name": null,
+        "action": "dataset_loaded",
+        "description": "Loaded cleaned time-series dataset with 143 observations from 2010-02-07 to 2012-10-28 at frequency 'W'.",
+        "timestamp": 1797261347.0487132
+      },
+      {
+        "step_order": 2,
+        "step_name": "TIME_SERIES_VALIDATION",
+        "model_name": null,
+        "action": "validation_passed",
+        "description": "Time-series validation completed for 143 chronological observations.",
+        "timestamp": 1797261347.0584385
+      },
+      {
+        "step_order": 3,
+        "step_name": "MODEL_ELIGIBILITY",
+        "model_name": "Seasonal Naive",
+        "action": "model_eligible",
+        "description": "Baseline model repeats the previous seasonal cycle (period m=52). Always eligible.",
+        "timestamp": 1797261347.0614047
+      },
+      {
+        "step_order": 4,
+        "step_name": "MODEL_ELIGIBILITY",
+        "model_name": "ETS (Exponential Smoothing)",
+        "action": "model_eligible",
+        "description": "Eligible: 143 rows provide at least 2 full seasonal cycles (104 needed) for additive trend and seasonal components.",
+        "timestamp": 1797261347.0616834
+      },
+      {
+        "step_order": 5,
+        "step_name": "MODEL_ELIGIBILITY",
+        "model_name": "ARIMA / SARIMA",
+        "action": "model_eligible",
+        "description": "Eligible: 143 observations sufficient for seasonal SARIMA order search.",
+        "timestamp": 1797261347.0619612
+      },
+      {
+        "step_order": 6,
+        "step_name": "MODEL_ELIGIBILITY",
+        "model_name": "Prophet",
+        "action": "model_eligible",
+        "description": "Eligible: 143 observations sufficient to model Bayesian trend and seasonal components.",
+        "timestamp": 1797261347.0621352
+      },
+      {
+        "step_order": 7,
+        "step_name": "MODEL_ELIGIBILITY",
+        "model_name": "LightGBM",
+        "action": "model_eligible",
+        "description": "Eligible: 143 observations sufficient for recursive gradient boosting with engineered lag and rolling features.",
+        "timestamp": 1797261347.0623186
+      },
+      {
+        "step_order": 8,
+        "step_name": "MODEL_ELIGIBILITY",
+        "model_name": "LSTM",
+        "action": "model_eligible",
+        "description": "Eligible: 131 chronological training observations support a 24-step window and at least 12 training targets.",
+        "timestamp": 1797261347.0624776
+      },
+      {
+        "step_order": 9,
+        "step_name": "MODEL_ELIGIBILITY",
+        "model_name": "Theta",
+        "action": "model_eligible",
+        "description": "Eligible: decomposing series into dual curvature and trend lines with period m=52.",
+        "timestamp": 1797261347.0626736
+      },
+      {
+        "step_order": 10,
+        "step_name": "FEATURE_ENGINEERING",
+        "model_name": "LightGBM",
+        "action": "features_described",
+        "description": "LightGBM will use backward-looking lag, rolling, and calendar features.",
+        "timestamp": 1797261347.062939
+      },
+      {
+        "step_order": 11,
+        "step_name": "EVALUATION_PREPROCESSING",
+        "model_name": null,
+        "action": "train_only",
+        "description": "Holdout evaluation uses observed targets from evaluation_source.csv. Imputation and optional capping are fitted on training dates only; missing holdout targets are excluded from scoring.",
+        "timestamp": 1797261347.0978408
+      },
+      {
+        "step_order": 12,
+        "step_name": "CHRONOLOGICAL_SPLIT",
+        "model_name": null,
+        "action": "dataset_split",
+        "description": "Chronological holdout split: 131 training periods (2010-02-07T00:00:00 to 2012-08-05T00:00:00) and 12 holdout evaluation periods (2012-08-12T00:00:00 to 2012-10-28T00:00:00). No data shuffled.",
+        "timestamp": 1797261347.0986419
+      },
+      {
+        "step_order": 13,
+        "step_name": "TRAIN_AND_EVALUATE",
+        "model_name": "Seasonal Naive",
+        "action": "model_evaluated",
+        "description": "Seasonal Naive trained in 0.0s. Holdout RMSE: 1160987.1159, MAE: 974641.6183, sMAPE: 2.1471%, MASE 0.6487 (beats baseline).",
+        "timestamp": 1797261347.104591
+      },
+      {
+        "step_order": 14,
+        "step_name": "TRAIN_AND_EVALUATE",
+        "model_name": "ETS (Exponential Smoothing)",
+        "action": "model_evaluated",
+        "description": "ETS (Exponential Smoothing) trained in 1.11s. Holdout RMSE: 898502.4208, MAE: 722921.2002, sMAPE: 1.5734%, MASE 0.4811 (beats baseline).",
+        "timestamp": 1797261348.2162762
+      },
+      {
+        "step_order": 15,
+        "step_name": "TRAIN_AND_EVALUATE",
+        "model_name": "ARIMA / SARIMA",
+        "action": "model_evaluated",
+        "description": "ARIMA / SARIMA trained in 129.76s. Holdout RMSE: 1480969.4816, MAE: 1281703.3632, sMAPE: 2.8279%, MASE 0.853 (beats baseline).",
+        "timestamp": 1797261477.977248
+      },
+      {
+        "step_order": 16,
+        "step_name": "TRAIN_AND_EVALUATE",
+        "model_name": "Prophet",
+        "action": "model_evaluated",
+        "description": "Prophet trained in 2.32s. Holdout RMSE: 1083581.2211, MAE: 836318.9668, sMAPE: 1.8097%, MASE 0.5566 (beats baseline).",
+        "timestamp": 1797261480.2938497
+      },
+      {
+        "step_order": 17,
+        "step_name": "TRAIN_AND_EVALUATE",
+        "model_name": "LightGBM",
+        "action": "model_evaluated",
+        "description": "LightGBM trained in 1.17s. Holdout RMSE: 1273626.5121, MAE: 1103889.4591, sMAPE: 2.3721%, MASE 0.7347 (beats baseline).",
+        "timestamp": 1797261481.4656143
+      },
+      {
+        "step_order": 18,
+        "step_name": "TRAIN_AND_EVALUATE",
+        "model_name": "LSTM",
+        "action": "model_evaluated",
+        "description": "LSTM trained in 7.05s. Holdout RMSE: 1620381.018, MAE: 1432178.2651, sMAPE: 3.1058%, MASE 0.9532 (beats baseline).",
+        "timestamp": 1797261488.5161703
+      },
+      {
+        "step_order": 19,
+        "step_name": "TRAIN_AND_EVALUATE",
+        "model_name": "Theta",
+        "action": "model_evaluated",
+        "description": "Theta trained in 0.13s. Holdout RMSE: 931629.6263, MAE: 694494.4668, sMAPE: 1.5293%, MASE 0.4622 (beats baseline).",
+        "timestamp": 1797261488.6416907
+      },
+      {
+        "step_order": 20,
+        "step_name": "MODEL_SELECTION",
+        "model_name": "ETS (Exponential Smoothing)",
+        "action": "winner_selected",
+        "description": "ETS (Exponential Smoothing) achieved the best holdout performance with RMSE 898502.4208 (MASE: 0.4811), ranking 1st of 7 successfully evaluated models.",
+        "timestamp": 1797261488.6430604
+      },
+      {
+        "step_order": 21,
+        "step_name": "REFIT_AND_FORECAST",
+        "model_name": "ETS (Exponential Smoothing)",
+        "action": "forecast_generated",
+        "description": "Refit ETS (Exponential Smoothing) on all 143 observations in 0.08s. Generated 12-step future forecast with 80%, 95% prediction intervals.",
+        "timestamp": 1797261488.7318788
+      },
+      {
+        "step_order": 22,
+        "step_name": "EXPORT",
+        "model_name": null,
+        "action": "artifacts_saved",
+        "description": "Exported forecast.csv (12 periods), holdout_predictions.csv, report.json, forecast_metadata.json, and winning model artifacts.",
+        "timestamp": 1797261488.7431762
+      }
+    ],
+    "forecast_configuration": {
+      "winning_model": "ETS (Exponential Smoothing)",
+      "ranking_metric": "rmse",
+      "selected_models": [
+        "Seasonal Naive",
+        "ETS (Exponential Smoothing)",
+        "ARIMA / SARIMA",
+        "Prophet",
+        "LightGBM",
+        "LSTM",
+        "Theta"
+      ],
+      "prediction_levels": [
+        0.8,
+        0.95
+      ],
+      "requested_horizon": 12,
+      "effective_horizon": 12,
+      "holdout_percent": 0.2,
+      "evaluation_preprocessing": "Holdout evaluation uses observed targets from evaluation_source.csv. Imputation and optional capping are fitted on training dates only; missing holdout targets are excluded from scoring.",
+      "preprocessing_contract": {
+        "date_column": "date",
+        "target_column": "weekly_sales",
+        "frequency": "W",
+        "target_type": "numeric",
+        "date_start": "2010-02-07",
+        "date_end": "2012-10-28",
+        "observations": 143,
+        "business_dimensions": [
+          "store"
+        ],
+        "forecast_readiness": 96,
+        "version": 1
+      },
+      "winner_evidence": {
+        "metric": "rmse",
+        "winner_score": 898502.4208,
+        "runner_up": "Theta",
+        "runner_up_score": 931629.6263,
+        "runner_up_improvement_percent": 3.56,
+        "baseline_score": 1160987.1159,
+        "baseline_improvement_percent": 22.61
+      },
+      "model_metadata": {
+        "model_name": "ETS (Exponential Smoothing)",
+        "target_column": "weekly_sales",
+        "date_column": "date",
+        "frequency": "W",
+        "seasonal_period": 52,
+        "features": [
+          "weekly_sales",
+          "date"
+        ],
+        "hyperparameters": {
+          "trend": "add",
+          "seasonal": "add",
+          "seasonal_period": 52,
+          "smoothing_level": 0.070044,
+          "smoothing_trend": 0.026477,
+          "smoothing_seasonal": 0.160575
+        },
+        "created_at": 1797261488.7422662
+      },
+      "warnings": []
+    },
+    "data_contract": {
+      "date_column": "date",
+      "target_column": "weekly_sales",
+      "frequency": "W",
+      "target_type": "numeric",
+      "date_start": "2010-02-07",
+      "date_end": "2012-10-28",
+      "observations": 143,
+      "business_dimensions": [
+        "store"
+      ],
+      "forecast_readiness": 96,
+      "version": 1
+    },
+    "warnings": []
+  },
+  "output_files": {
+    "forecast_csv": "C:\\Users\\ADMIN\\Downloads\\glassbox_bi-main\\glassbox_bi-main\\forecasts\\1\\f6374a5b-15e9-4364-b559-8b575d3b92a3\\forecast.csv",
+    "holdout_csv": "C:\\Users\\ADMIN\\Downloads\\glassbox_bi-main\\glassbox_bi-main\\forecasts\\1\\f6374a5b-15e9-4364-b559-8b575d3b92a3\\holdout_predictions.csv",
+    "model_artifact": "C:\\Users\\ADMIN\\Downloads\\glassbox_bi-main\\glassbox_bi-main\\models\\1\\f6374a5b-15e9-4364-b559-8b575d3b92a3\\model.joblib",
+    "feature_metadata": "C:\\Users\\ADMIN\\Downloads\\glassbox_bi-main\\glassbox_bi-main\\models\\1\\f6374a5b-15e9-4364-b559-8b575d3b92a3\\metadata.json",
+    "forecast_metadata": "C:\\Users\\ADMIN\\Downloads\\glassbox_bi-main\\glassbox_bi-main\\forecasts\\1\\f6374a5b-15e9-4364-b559-8b575d3b92a3\\forecast_metadata.json"
+  }
+}

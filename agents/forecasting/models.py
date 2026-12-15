@@ -13,7 +13,6 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-warnings.filterwarnings("ignore")
 logger = logging.getLogger("forecasting_models")
 
 
@@ -83,6 +82,7 @@ class SeasonalNaiveWrapper(BaseModelWrapper):
             self.seasonal_period = len(y)
 
         self.last_value = float(y[-1]) if len(y) > 0 else 0.0
+        self.observed_history=y.copy()
 
         # In-sample seasonal residuals for prediction intervals
         if len(y) > m:
@@ -121,9 +121,27 @@ class SeasonalNaiveWrapper(BaseModelWrapper):
         # Standard error grows with forecast steps spanning seasons
         k = np.floor((np.arange(horizon)) / m) + 1.0
         se = self.train_std * np.sqrt(k)
-        lower = preds - z * se
-        upper = preds + z * se
-        return lower, upper
+        widths=z*se
+        self.interval_evidence=[]
+        history=getattr(self,"observed_history",np.array([]))
+        for i in range(horizon):
+            lead=i+1
+            lag=int(k[i])*m
+            indices=np.arange(len(history)-1,lag-1,-lead,dtype=int)
+            errors=np.abs(history[indices]-history[indices-lag])
+            errors=errors[np.isfinite(errors)]
+            method="approximate normal residual"
+            if len(errors)>=20:
+                rank=min(len(errors),int(np.ceil((len(errors)+1)*level)))
+                widths[i]=np.partition(errors,rank-1)[rank-1]
+                method="empirical absolute error"
+            elif len(self.train_residuals)<2 or np.std(self.train_residuals)==0:
+                widths[i]=np.nan
+                method="unavailable"
+            self.interval_evidence.append(dict(lead=lead,observations=len(errors),method=method))
+        if not np.isfinite(widths).all():
+            widths[:]=np.nan
+        return preds-widths,preds+widths
 
 
 # ============================================================================
@@ -162,6 +180,9 @@ class ETSWrapper(BaseModelWrapper):
         candidates.append({"trend": "add", "seasonal": None, "seasonal_periods": None})
         candidates.append({"trend": None, "seasonal": None, "seasonal_periods": None})
 
+        fixed = getattr(self, "fixed_configuration", None)
+        if fixed is not None:
+            candidates = [{"trend": fixed.get("trend"), "seasonal": fixed.get("seasonal"), "seasonal_periods": m if fixed.get("seasonal") else None}]
         last_err = None
         for cfg in candidates:
             try:
@@ -228,9 +249,9 @@ class ETSWrapper(BaseModelWrapper):
         z = float(stats.norm.ppf(0.5 + level / 2.0))
         # Cumulative error variance for ETS steps
         se = self.train_std * np.sqrt(np.arange(1, horizon + 1))
-        lower = preds - z * se
-        upper = preds + z * se
-        return lower, upper
+        if len(self.train_residuals)<2 or np.std(self.train_residuals)==0:
+            return np.full(horizon,np.nan),np.full(horizon,np.nan)
+        return preds-z*se,preds+z*se
 
 
 # ============================================================================
@@ -262,6 +283,10 @@ class ARIMAWrapper(BaseModelWrapper):
         else:
             seasonal_orders = [(0, 0, 0, 0)]
 
+        fixed = getattr(self, "fixed_configuration", None)
+        if fixed is not None:
+            non_seasonal_orders = [tuple(fixed["order"])]
+            seasonal_orders = [tuple(fixed["seasonal_order"])]
         best_aic = float("inf")
         best_res = None
         best_order = (1, 1, 1)
@@ -287,6 +312,8 @@ class ARIMAWrapper(BaseModelWrapper):
                     continue
 
         # Fallback to simple AR(1) or Random Walk if search failed
+        if best_res is None and fixed is not None:
+            raise RuntimeError("Fixed SARIMA configuration failed; fallback prohibited")
         if best_res is None:
             try:
                 mod = SARIMAX(y, order=(1, 1, 0), enforce_stationarity=True, enforce_invertibility=False)
@@ -314,7 +341,7 @@ class ARIMAWrapper(BaseModelWrapper):
             raise RuntimeError("ARIMA model is not fitted")
         forecast = self.model_res.forecast(steps=horizon)
         arr = np.asarray(forecast, dtype=float)
-        return np.clip(arr, -1e9, 1e9)
+        return arr
 
     def predict_interval(self, horizon: int, level: float) -> Tuple[np.ndarray, np.ndarray]:
         if not self.is_fitted or self.model_res is None:
@@ -360,11 +387,15 @@ class ProphetWrapper(BaseModelWrapper):
         has_weekly = freq.upper().startswith("D")
         has_yearly = len(df) >= 2 * seasonal_period and seasonal_period > 1
 
+        fixed = getattr(self, "fixed_configuration", {})
+        has_yearly = fixed.get("yearly_seasonality", has_yearly)
+        has_weekly = fixed.get("weekly_seasonality", has_weekly)
         m = prophet.Prophet(
             interval_width=0.95,
             yearly_seasonality=has_yearly,
             weekly_seasonality=has_weekly,
-            daily_seasonality=False
+            changepoint_prior_scale=fixed.get("changepoint_prior_scale", 0.05),
+            daily_seasonality=fixed.get("daily_seasonality", False)
         )
         m.fit(df)
 
@@ -373,7 +404,8 @@ class ProphetWrapper(BaseModelWrapper):
         self.hyperparameters = {
             "yearly_seasonality": has_yearly,
             "weekly_seasonality": has_weekly,
-            "changepoint_prior_scale": 0.05
+            "changepoint_prior_scale": fixed.get("changepoint_prior_scale",0.05),
+            "daily_seasonality":fixed.get("daily_seasonality",False)
         }
         self.fit_time_seconds = time.time() - t0
         self.is_fitted = True
@@ -390,23 +422,14 @@ class ProphetWrapper(BaseModelWrapper):
             raise RuntimeError("Prophet model is not fitted")
         
         future = self.prophet_model.make_future_dataframe(periods=horizon, freq=self.freq_str)
-        fcst = self.prophet_model.predict(future)
-        yhat = np.asarray(fcst["yhat"].iloc[-horizon:].values, dtype=float)
-        yhat_lower_95 = np.asarray(fcst["yhat_lower"].iloc[-horizon:].values, dtype=float)
-        yhat_upper_95 = np.asarray(fcst["yhat_upper"].iloc[-horizon:].values, dtype=float)
-
-        if abs(level - 0.95) < 0.01:
-            return yhat_lower_95, yhat_upper_95
-        
-        # Scale 95% interval width to desired level (e.g. 80%) assuming Gaussian errors
-        z_95 = stats.norm.ppf(0.975)
-        z_target = stats.norm.ppf(0.5 + level / 2.0)
-        ratio = z_target / z_95
-
-        half_width = (yhat_upper_95 - yhat_lower_95) / 2.0 * ratio
-        lower = yhat - half_width
-        upper = yhat + half_width
-        return lower, upper
+        prior_level = self.prophet_model.interval_width
+        try:
+            self.prophet_model.interval_width = level
+            fcst = self.prophet_model.predict(future)
+        finally:
+            self.prophet_model.interval_width = prior_level
+        return (np.asarray(fcst["yhat_lower"].iloc[-horizon:].values, dtype=float),
+                np.asarray(fcst["yhat_upper"].iloc[-horizon:].values, dtype=float))
 
 
 # ============================================================================
@@ -421,6 +444,7 @@ class LightGBMWrapper(BaseModelWrapper):
         super().__init__("LightGBM")
         self.model = None
         self.feature_names: List[str] = []
+        self.dropped_features: List[str] = []
         self.seasonal_period = 1
         self.freq_str = "D"
         self.history_y: np.ndarray = np.array([])
@@ -458,6 +482,8 @@ class LightGBMWrapper(BaseModelWrapper):
                 "time_index": float(i)
             }
             feats.update(self._extract_calendar(dt))
+            if getattr(self,"external",None) is not None:
+                feats.update(self.external.loc[dt].to_dict())
             rows.append(feats)
             targets.append(y[i])
 
@@ -477,16 +503,14 @@ class LightGBMWrapper(BaseModelWrapper):
 
         m = self.seasonal_period
         X, Y = self._create_feature_matrix(y, dates, m)
-        self.feature_names = list(X.columns)
-
-        reg = lgb.LGBMRegressor(
-            n_estimators=100,
-            learning_rate=0.05,
-            num_leaves=15,
-            min_child_samples=5,
-            random_state=42,
-            verbosity=-1
-        )
+        fixed=getattr(self,"fixed_configuration",{}) or {}
+        self.feature_names=fixed.get("features_engineered") or [c for c in X if X[c].nunique(dropna=False)>1]
+        if not self.feature_names or len(set(self.feature_names))!=len(self.feature_names) or not set(self.feature_names)<=set(X):
+            raise ValueError("Cannot reproduce the selected feature schema")
+        self.dropped_features=[name for name in X if name not in self.feature_names]
+        X=X[self.feature_names]
+        settings={k:fixed.get(k,v) for k,v in dict(n_estimators=100,learning_rate=.05,num_leaves=15,min_child_samples=5,random_state=42).items()}
+        reg=lgb.LGBMRegressor(**settings,n_jobs=1,verbosity=-1)
         reg.fit(X, Y)
         self.model = reg
         self.model_artifact = reg
@@ -500,10 +524,10 @@ class LightGBMWrapper(BaseModelWrapper):
             self.train_std = 1.0
 
         self.hyperparameters = {
-            "n_estimators": 100,
-            "learning_rate": 0.05,
-            "num_leaves": 15,
-            "features_engineered": self.feature_names
+            **settings,
+            "features_engineered": self.feature_names,
+            "dropped_constant_features": self.dropped_features,
+            "feature_formulas": {"lag_k": "target at t-k", "roll_mean_3": "mean(target[t-3:t])", "roll_std_3": "std(target[t-3:t])", "time_index": "training-relative period index", "calendar": "known timestamp attributes"}
         }
         self.fit_time_seconds = time.time() - t0
         self.is_fitted = True
@@ -539,6 +563,8 @@ class LightGBMWrapper(BaseModelWrapper):
                 "time_index": float(curr_idx)
             }
             row_feats.update(self._extract_calendar(dt))
+            if getattr(self,"external",None) is not None:
+                row_feats.update(self.external.loc[dt].to_dict())
 
             row_df = pd.DataFrame([row_feats])[self.feature_names]
             y_pred = float(self.model.predict(row_df)[0])
@@ -548,14 +574,8 @@ class LightGBMWrapper(BaseModelWrapper):
         return np.array(preds, dtype=float)
 
     def predict_interval(self, horizon: int, level: float) -> Tuple[np.ndarray, np.ndarray]:
-        preds = self.predict(horizon)
-        z = float(stats.norm.ppf(0.5 + level / 2.0))
-        # Recursive uncertainty compound factor sqrt(1 + 0.1 * step)
-        step_mult = np.sqrt(1.0 + 0.15 * np.arange(horizon))
-        se = self.train_std * step_mult
-        lower = preds - z * se
-        upper = preds + z * se
-        return lower, upper
+        # In-sample residuals are optimistic for recursive multi-step inference.
+        return np.full(horizon, np.nan), np.full(horizon, np.nan)
 
 
 # ============================================================================
@@ -643,9 +663,10 @@ class LSTMWrapper(BaseModelWrapper):
         if self.lookback < 2 or len(values) < self.lookback + 12:
             raise ValueError(f"LSTM needs at least {self.lookback + 12} training observations")
 
-        random.seed(42)
-        np.random.seed(42)
-        torch.manual_seed(42)
+        seed=getattr(self,"fixed_configuration",{}).get("seed",42)
+        random.seed(seed)
+        np.random.seed(seed)
+        torch.manual_seed(seed)
         torch.set_num_threads(1)
 
         # fit() receives only the chronological training slice during evaluation.
@@ -689,7 +710,7 @@ class LSTMWrapper(BaseModelWrapper):
             self.train_std = 1.0
         self.last_window = scaled[-self.lookback:].copy()
         self.hyperparameters = {
-            "framework": "PyTorch", "lookback": self.lookback, "hidden_size": self.hidden_size,
+            "framework": "PyTorch", "seed":seed, "lookback": self.lookback, "hidden_size": self.hidden_size,
             "layers": 1, "epochs": self.epochs, "batch_size": self.batch_size,
             "optimizer": "Adam", "loss": "MSE", "learning_rate": self.learning_rate,
             "scaling": "training_series_standardization", "device": "cpu"
@@ -726,8 +747,5 @@ class LSTMWrapper(BaseModelWrapper):
         return np.asarray(predictions, dtype=float)
 
     def predict_interval(self, horizon: int, level: float) -> Tuple[np.ndarray, np.ndarray]:
-        preds = self.predict(horizon)
-        z = float(stats.norm.ppf(0.5 + level / 2.0))
-        # Heuristic bounds from one-step in-sample residuals, widening by horizon.
-        error = z * self.train_std * np.sqrt(np.arange(1, horizon + 1))
-        return preds - error, preds + error
+        # No independent multi-step calibration sample is available.
+        return np.full(horizon, np.nan), np.full(horizon, np.nan)

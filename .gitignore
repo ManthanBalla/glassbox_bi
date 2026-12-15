@@ -12,7 +12,7 @@ uploads/*
 !uploads/.gitkeep
 processed/*
 evaluations/
-xai/
+/xai/
 bi/
 !processed/.gitkeep
 scratch/

@@ -1,4 +1,5 @@
 """Versioned evaluation of an owned forecast handoff. No future actuals are inferred."""
+import hashlib
 import csv
 import json
 import os
@@ -14,7 +15,7 @@ from model_registry import MODELS, SeasonalNaiveWrapper
 from validation import profile, validation_plan, candidate_period
 from policy import resolve as resolve_policy
 
-VERSION = "evaluation-2.0"
+VERSION = "evaluation-3.0"
 WEIGHTS = {"accuracy": 25, "cross_validation": 20, "stability": 15, "residuals": 10,
            "intervals": 10, "baseline": 10, "bias": 5, "integrity": 5}
 
@@ -38,7 +39,7 @@ def make_folds(size, horizon, count, mode, minimum=16):
              first+i*horizon, first+(i+1)*horizon) for i in range(count)]
 
 
-def cross_validate(source_path, date_column, target_column, model_name, frequency, config, recipe, training_end=None, forecast_horizon=None):
+def cross_validate(source_path, date_column, target_column, model_name, frequency, config, recipe, training_end=None, forecast_horizon=None, model_configuration=None, regressors=None, progress=None):
     frequency = "h" if str(frequency).upper() in ("H", "HOURLY") else frequency
     if not source_path or not os.path.isfile(source_path):
         return {"status": "unavailable", "reason": "Original evaluation source is unavailable; cleaned values may contain future-fitted transformations"}
@@ -63,8 +64,14 @@ def cross_validate(source_path, date_column, target_column, model_name, frequenc
         return {"status": "unavailable", "reason": "Irregular or invalid date series needs a training-only alignment strategy", "characteristics": characteristics}
     if any('constant' in reason.lower() for reason in characteristics.get('reasons', [])):
         return {"status": "unavailable", "reason": "A constant training target does not support scaled model comparison", "characteristics": characteristics}
-    plan = validation_plan(len(data), forecast_horizon, spec.minimum_train,
-                           characteristics.get("detected_seasonal_period", 1), config, spec.expensive)
+    fixed=model_configuration or {}
+    minimum=spec.minimum_train
+    if model_name=="LightGBM":
+        minimum=max(50, int(fixed.get("seasonal_period",1))+12)
+    if model_name=="LSTM":
+        minimum=max(minimum,int(fixed.get("lookback",24))+12)
+    plan = validation_plan(len(data), forecast_horizon, minimum,
+                           (model_configuration or {}).get("seasonal_period", characteristics.get("detected_seasonal_period", 1)), config, spec.expensive)
     if plan["status"] != "available":
         return {**plan, "characteristics": characteristics}
     horizon = plan["horizon"]
@@ -73,15 +80,25 @@ def cross_validate(source_path, date_column, target_column, model_name, frequenc
         return {"status": "unavailable", "reason": "At least two chronological folds are required", "characteristics": characteristics}
     output = []
     for index, (start, split, end) in enumerate(folds, 1):
+        if progress:
+            progress.mkdir(parents=True,exist_ok=True)
+            if (progress/".cancelled").exists():
+                raise RuntimeError("Run cancelled")
+            (progress/"progress.json").write_text(json.dumps({"stage":f"Fold {index} of {len(folds)}"}))
         train = data.iloc[start:split].copy()
         valid = data.iloc[split:end].copy()
         target = train[target_column].copy()
-        if target.notna().sum() < spec.minimum_train:
+        if target.notna().sum() < minimum:
+            output.append(dict(fold=index,status="failed",reason="Insufficient observed training values"))
             continue
         method = recipe.get("imputation_strategy")
         target = (target.ffill() if method == "forward_fill" else target.interpolate(method="linear")).ffill().bfill()
         if recipe.get("outlier_action") == "cap" and len(target) >= 10:
-            if recipe.get("outlier_method") == "zscore":
+            if recipe.get("outlier_method") in ("modified_zscore","mad"):
+                center=target.median()
+                spread=(target-center).abs().median()
+                lower,upper=center-3.5*spread/.6745,center+3.5*spread/.6745
+            elif recipe.get("outlier_method") == "zscore":
                 center, spread = target.mean(), target.std()
                 lower, upper = center - 3*spread, center + 3*spread
             else:
@@ -94,16 +111,36 @@ def cross_validate(source_path, date_column, target_column, model_name, frequenc
             continue
         actual = valid[target_column].to_numpy(dtype=float)
         if not np.isfinite(actual).any():
+            output.append(dict(fold=index,status="failed",reason="No observed validation targets"))
             continue
         try:
             train[date_column] = pd.to_datetime(train[date_column])
             train[target_column] = target.to_numpy()
             fold_characteristics = profile(train, date_column, target_column, frequency, include_stationarity=False)
-            m = fold_characteristics.get("detected_seasonal_period", 1)
+            m = int((model_configuration or {}).get("seasonal_period", fold_characteristics.get("detected_seasonal_period", 1)))
             selected = spec.factory()
+            if model_name=="LSTM" and len(fixed)>1:
+                if any(fixed.get(k)!=v for k,v in dict(framework="PyTorch",layers=1,optimizer="Adam",loss="MSE",scaling="training_series_standardization",device="cpu").items()):
+                    raise ValueError("Unsupported saved network specification")
+                selected=spec.factory(**{k:fixed[k] for k in ("lookback","hidden_size","epochs","batch_size","learning_rate")})
+            if model_name=="LightGBM":
+                if len(fixed)>1 and not fixed.get("features_engineered"):
+                    raise ValueError("Missing saved feature order")
+                if regressors is not None:
+                    selected.external=regressors.loc[data[date_column].iloc[start:end]]
             baseline = SeasonalNaiveWrapper()
+            if model_configuration and len(model_configuration) > 1:
+                selected.fixed_configuration = model_configuration
+            if model_configuration and len(model_configuration) > 1 and model_name not in ("LightGBM","LSTM","ETS (Exponential Smoothing)", "Seasonal Naive", "Theta", "Prophet", "ARIMA / SARIMA"):
+                raise ValueError("Fixed configuration adapter not yet verified for this model; refusing automatic retuning")
             selected.fit(target, train[date_column], frequency, m)
+            if model_name in ("LSTM","LightGBM"):
+                for key,val in fixed.items():
+                    if key!="seasonal_period" and selected.hyperparameters.get(key)!=val:
+                        raise ValueError("Model configuration mismatch: "+key)
             baseline.fit(target, train[date_column], frequency, m)
+            if model_configuration and selected.hyperparameters.get("seasonal_period", selected.hyperparameters.get("period", m)) != m:
+                raise ValueError("Model configuration mismatch after fitting")
             pred = np.asarray(selected.predict(len(valid)), dtype=float)
             base_pred = np.asarray(baseline.predict(len(valid)), dtype=float)
             metrics = calculate(actual, pred, target, m)
@@ -120,15 +157,19 @@ def cross_validate(source_path, date_column, target_column, model_name, frequenc
                            "train_end": train[date_column].iloc[-1].isoformat(),
                            "validation_start": valid[date_column].iloc[0].isoformat(),
                            "validation_end": valid[date_column].iloc[-1].isoformat(),
+                           "status": "ok", "train_observations": len(train), "validation_horizon": len(valid),
+                           "model_configuration": selected.hyperparameters,
+                           "observed_validation_targets": int(np.isfinite(actual).sum()),
+                           "missing_validation_targets": int((~np.isfinite(actual)).sum()),
                            "metrics": metrics, "baseline_metrics": base_metrics,
                            "seasonal_period": m,
                            "normalized_rmse": safe(metrics["rmse"] / float(np.mean(np.abs(target)))) if metrics["rmse"] is not None and float(np.mean(np.abs(target))) > 0 else None,
                            "baseline_normalized_rmse": safe(base_metrics["rmse"] / float(np.mean(np.abs(target)))) if base_metrics["rmse"] is not None and float(np.mean(np.abs(target))) > 0 else None,
                            "interval_rows": [{"date": valid[date_column].iloc[i].isoformat(),
-                                              "actual": safe(actual[i]), "predicted": safe(pred[i]),
+                                              "actual": safe(actual[i]), "predicted": safe(pred[i]), "baseline": safe(base_pred[i]), "lead": i+1,
                                               **{key: safe(values[i]) for key, values in interval_result.items()}}
                                              for i in range(len(valid)) if np.isfinite(actual[i])]})
-        except (ValueError, RuntimeError, ImportError, TypeError) as exc:
+        except (ValueError, RuntimeError, ImportError, TypeError,KeyError) as exc:
             output.append({"fold": index, "status": "failed", "reason": str(exc)[:200]})
     good = [fold for fold in output if fold.get("metrics", {}).get("rmse") is not None]
     if len(good) < 2:
@@ -139,7 +180,13 @@ def cross_validate(source_path, date_column, target_column, model_name, frequenc
     baseline_values = np.array([fold["baseline_metrics"]["rmse"] for fold in good])
     normalized_values = np.array([fold["normalized_rmse"] for fold in good])
     baseline_normalized = np.array([fold["baseline_normalized_rmse"] for fold in good])
-    return {"status": "available", "mode": config.get("window", "expanding"), "horizon": horizon,
+    pooled_rows = [row for fold in good for row in fold["interval_rows"]]
+    pooled = calculate([r["actual"] for r in pooled_rows], [r["predicted"] for r in pooled_rows])
+    pooled_base = calculate([r["actual"] for r in pooled_rows], [r["baseline"] for r in pooled_rows])
+    horizon_metrics = {str(lead): calculate([r["actual"] for r in pooled_rows if r["lead"] == lead], [r["predicted"] for r in pooled_rows if r["lead"] == lead]) for lead in range(1, horizon+1)}
+    return {"horizon_metrics": horizon_metrics, "pooled_metrics": pooled, "pooled_baseline_metrics": pooled_base,
+            "evidence_limitation": "Historical validation reuses model-selection training history; not an untouched final test",
+            "status": "available", "mode": config.get("window", "expanding"), "horizon": horizon,
             "plan": plan, "characteristics": characteristics,
             "folds": output, "mean_rmse": float(values.mean()), "std_rmse": float(values.std()),
             "mean_mae": float(maes.mean()), "std_mae": float(maes.std()),
@@ -212,8 +259,9 @@ def score(metrics, baseline, cv, residual, interval, forecast_bias, integrity, c
 def assess_stability(cv, policy):
     if cv.get("status") != "available":
         return {"status": "Insufficient evidence", "reason": "At least two successful chronological folds are required"}
-    mean = cv.get("mean_normalized_rmse")
-    variation = cv["std_normalized_rmse"]/mean if mean else 0.0
+    mean = cv.get("mean_rmse", cv.get("mean_normalized_rmse"))
+    std = cv.get("std_rmse", cv.get("std_normalized_rmse"))
+    variation = std/mean if mean else 0.0
     base_mean = cv.get("mean_baseline_normalized_rmse")
     baseline_variation = cv["std_baseline_normalized_rmse"]/base_mean if base_mean else 0.0
     folds = [fold for fold in cv["folds"] if fold.get("normalized_rmse") is not None]
@@ -230,6 +278,9 @@ def assess_stability(cv, policy):
         status = "Moderately stable"
     reason = "Variability is also present in the baseline or source series; retraining alone may not remove it" if difficult and variation > limit else "Normalized fold errors and worst-case error support this classification"
     return {"status": status, "reason": reason, "normalized_error_variation": variation,
+            "variation_formula": "population standard deviation of fold RMSE / mean fold RMSE",
+            "mean_fold_error": mean, "std_fold_error": std, "threshold": policy["maximum_stability_variation"],
+            "threshold_passed": variation <= policy["maximum_stability_variation"],
             "baseline_normalized_variation": baseline_variation, "worst_normalized_rmse": worst,
             "normalized_rmse_trend_slope": trend, "dataset_difficulty": difficult,
             "volatility": characteristics.get("volatility"),
@@ -352,13 +403,18 @@ def decide(scoring, metrics, baseline, cv, bias_result, integrity, residual,
             "usage_limitations": [] if status == "ACCEPT" else ["Review the reported limits before consequential decisions"]}
 
 
-def evaluate(request):
+def evaluate(request, *, child=False):
     forecast_dir = Path(request["forecast_dir"])
     output_dir = Path(request["output_dir"])
     report_path, holdout_path = forecast_dir/"report.json", forecast_dir/"holdout_predictions.csv"
     if not report_path.is_file() or not holdout_path.is_file():
         raise ValueError("Forecast report or holdout predictions are unavailable")
     report = json.loads(report_path.read_text(encoding="utf-8"))
+    if report.get("job_id") and str(report["job_id"]) != str(request["forecast_run_id"]):
+        raise ValueError("Forecast artifact identity mismatch")
+    from agents.lineage import verify,sha
+    source=request.get("evaluation_source_path")
+    verify(report,forecast_dir,processed=Path(source).parent if source else None)
     holdout = pd.read_csv(holdout_path)
     winner = report.get("winner_model") or request.get("winner_model")
     model_spec = MODELS.get(winner)
@@ -382,9 +438,13 @@ def evaluate(request):
     metrics = calculate(actual, predicted, train, m)
     base_pred = pd.to_numeric(holdout["seasonal_naive"], errors="coerce").to_numpy(dtype=float) if "seasonal_naive" in holdout else None
     baseline = calculate(actual, base_pred, train, m) if base_pred is not None else {}
+    regressors=None
+    if winner=="LightGBM" and report.get("external_features",{}).get("used_columns"):
+        regressors=pd.read_csv(forecast_dir/"regressors.csv",index_col=0,parse_dates=True)
     cv = cross_validate(source, report.get("date_column"), report.get("target_column"), winner,
                         report.get("frequency"), config, request.get("preprocessing_recipe") or {},
-                        (report.get("split_info") or {}).get("train_end"), report.get("horizon"))
+                        (report.get("split_info") or {}).get("train_end"), report.get("horizon"),
+                        {**(report.get("forecast_configuration", {}).get("model_metadata", {}).get("hyperparameters") or {}), "seasonal_period": m},regressors,output_dir)
     matched = np.isfinite(actual) & np.isfinite(predicted)
     dates = holdout["date"].astype(str).to_numpy()[matched] if "date" in holdout else np.arange(len(actual))[matched]
     residual = residuals(actual[matched], predicted[matched], dates, m)
@@ -401,12 +461,54 @@ def evaluate(request):
             original_holdout["date"] = pd.to_datetime(original_holdout["date"], errors="coerce")
             original_holdout["actual"] = pd.to_numeric(original_holdout["actual"], errors="coerce")
     integrity = leakage(report, holdout, source_available, original_holdout)
+    if not report.get("forecast_configuration", {}).get("model_metadata", {}).get("hyperparameters"):
+        integrity["findings"].append({"severity": "unknown", "message": "Legacy artifact lacks complete fixed model specification; reconstruction is provisional"})
+        if integrity["status"] != "Confirmed leakage":
+            integrity["status"] = "Potential leakage risk"
     stability = assess_stability(cv, resolve_policy(config))
     fit = {"status": "Insufficient evidence", "reason": "Comparable training error is not stored"}
     scoring = score(metrics, baseline, cv, residual, interval_result, bias_result, integrity, metrics.get("count") or 0, config)
     characteristics = cv.get("characteristics") or {"status": "unavailable", "reasons": ["Original training source unavailable"]}
     decision = decide(scoring, metrics, baseline, cv, bias_result, integrity, residual,
                       stability, interval_result, characteristics, config, winner)
+    requirements = []
+    saved_hyperparameters = report.get("forecast_configuration", {}).get("model_metadata", {}).get("hyperparameters")
+    requirements.append({"name": "fixed_model_specification", "value": bool(saved_hyperparameters), "threshold": True, "status": "passed" if saved_hyperparameters else "unavailable"})
+    policy = resolve_policy(config)
+    def requirement(name, value, limit, lower=True):
+        requirements.append({"name": name, "value": value, "threshold": limit,
+                             "status": "unavailable" if value is None else "passed" if (value <= limit if lower else value >= limit) else "failed"})
+    pooled_model = cv.get("pooled_metrics", {}).get("rmse")
+    pooled_base = cv.get("pooled_baseline_metrics", {}).get("rmse")
+    requirement("pooled_baseline_improvement", 100*(pooled_base-pooled_model)/pooled_base if pooled_base and pooled_model is not None else None, policy["minimum_baseline_improvement_percent"], False)
+    required_horizon=report.get("horizon")
+    lead_count=sum(row["lead"]==required_horizon for row in interval_rows)
+    requirements.append({"name":"deployment_horizon_evidence","value":cv.get("horizon"),"threshold":required_horizon,
+                         "observed_folds_at_horizon":lead_count,"status":"passed" if lead_count>=2 else "unavailable"})
+    requirement("holdout_wape", metrics.get("wape"), policy["acceptable_error_percent"])
+    requirement("absolute_bias", abs(bias_result["percentage_bias"]) if bias_result.get("percentage_bias") is not None else None, policy["maximum_bias_percent"])
+    requirement("fold_variation", stability.get("normalized_error_variation"), policy["maximum_stability_variation"])
+    requirement("evidence_completeness", scoring["evidence_completeness"], policy["minimum_evidence"], False)
+    for level in (80, 95):
+        requirement(f"coverage_{level}", interval_result.get(str(level), {}).get("coverage"), policy[f"minimum_coverage_{level}"], False)
+    if integrity["status"] == "Confirmed leakage":
+        decision["status"] = "REJECT"
+    elif any(r["status"] == "unavailable" for r in requirements) or cv.get("status") != "available":
+        decision["status"] = "INSUFFICIENT EVIDENCE"
+    elif any(r["status"] == "failed" for r in requirements):
+        decision["status"] = "REJECT"
+    scoring["provisional"] = any(r["status"] == "unavailable" for r in requirements)
+    scoring["note"] += " Provisional when required evidence is unavailable; never overrides decision gates."
+    decision["requirements"] = requirements
+    decision["downstream_suitable"] = decision["status"] in ("ACCEPT", "ACCEPT WITH CAUTION")
+    if not decision["downstream_suitable"]:
+        decision["reasons"]=[r for r in decision["reasons"] if r not in ("The forecast meets the configured quality requirements","Available evidence supports limited use under the configured risk tolerance")]
+        decision["usage_limitations"]=["Historical review only. Do not use this forecast for operational decisions."]
+        if required_horizon and lead_count<2:
+            decision["reasons"].append(f"Only {lead_count} validation folds have observed outcomes at lead {required_horizon}. At least two required.")
+    decision["reasons"].extend(f"{r['name']}: {r['status']}" for r in requirements if r["status"] != "passed")
+    specification = {"model": winner, "seasonal_period": m, "hyperparameters": report.get("forecast_configuration", {}).get("model_metadata", {}).get("hyperparameters", {})}
+    fingerprint = hashlib.sha256(json.dumps(specification, sort_keys=True).encode()).hexdigest()
     comparison = {"selected": metrics, "baseline": baseline,
                   "absolute_rmse_improvement": baseline.get("rmse")-metrics["rmse"] if baseline.get("rmse") is not None and metrics.get("rmse") is not None else None,
                   "percent_rmse_improvement": 100*(baseline["rmse"]-metrics["rmse"])/baseline["rmse"] if baseline.get("rmse") and metrics.get("rmse") is not None else None}
@@ -415,7 +517,11 @@ def evaluate(request):
         future_points = pd.read_csv(future_path).replace({np.nan: None}).to_dict(orient="records") if future_path.is_file() else []
     except (OSError, ValueError, pd.errors.ParserError):
         future_points = []
-    result = {"version": VERSION, "forecast_run_id": request["forecast_run_id"], "selected_model": winner,
+    result = {"forecast_sha256":sha(report_path),"lineage":report.get("lineage"),"evaluation_run_id":output_dir.name,"model_specification": specification, "model_specification_fingerprint": fingerprint,
+              "evidence_scope": "Historical reuse; no untouched independent final test",
+              "requested_validation_settings": config, "effective_validation_settings": cv.get("plan"),
+              "unsupported_capabilities": ["hierarchical reconciliation", "independent verification of future feature availability"],
+              "version": VERSION, "forecast_run_id": request["forecast_run_id"], "selected_model": winner,
               "dataset_id": request["dataset_id"], "forecast_report": {"split_info": report.get("split_info"),
               "seasonal_period": m, "frequency": report.get("frequency"), "warnings": report.get("warnings", []),
               "leaderboard": report.get("model_leaderboard", []), "preprocessing_contract": report.get("preprocessing_contract", {})},
@@ -428,10 +534,23 @@ def evaluate(request):
               "handoff": {"version": 1, "business_intelligence": {"decision": decision["status"],
               "reliability_score": scoring["score"], "forecast_run_id": request["forecast_run_id"],
               "bias": bias_result, "usage_limitations": decision["usage_limitations"],
+              "requirements": requirements, "model_specification_fingerprint": fingerprint,
+              "historical_descriptive_bi_permitted": True, "validation_evidence": cv,
               "future_forecast": future_points if decision["downstream_suitable"] else [],
               "uncertainty": interval_result},
               "explainable_ai": {"metrics": metrics, "reliability": scoring, "diagnostics": integrity,
               "decision_reasons": decision["reasons"]}}}
+    if not child:
+        from agents.lineage import child_runs
+        result["group_evaluations"]=[]
+        for item,path,dest in child_runs(report,forecast_dir,output_dir):
+            sub=evaluate(dict(request,forecast_dir=str(path),output_dir=str(dest),
+                forecast_run_id=report["job_id"]+"-"+item["id"],winner_model=item["model"],
+                evaluation_source_path=str(path/"evaluation_source.csv"),
+                readiness_score=None,quality_score=None), child=True)
+            result["group_evaluations"].append(dict(id=item["id"],key=item["key"],model=item["model"],
+                decision=sub["decision"],metrics=sub["raw_metrics"],validation=sub["effective_validation_settings"],
+                report_sha256=sha(dest/"evaluation_report.json")))
     output_dir.mkdir(parents=True, exist_ok=True)
     (output_dir/"evaluation_report.json").write_text(json.dumps(result, indent=2, allow_nan=False), encoding="utf-8")
     (output_dir/"reliability_breakdown.json").write_text(json.dumps(scoring, indent=2), encoding="utf-8")

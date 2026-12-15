@@ -6,6 +6,7 @@
   <link rel="stylesheet" href="/css/variables.css"><link rel="stylesheet" href="/css/global.css">
   <link rel="stylesheet" href="/css/dashboard.css"><link rel="stylesheet" href="/css/forecasting.css">
   <link rel="stylesheet" href="/css/evaluation.css"><link rel="stylesheet" href="/css/bi.css">
+<link rel="stylesheet" href="/css/workspace.css">
 </head>
 <body class="dashboard-body">
 <header class="navbar"><div class="navbar-container"><div class="navbar-left">
@@ -16,17 +17,56 @@
   <div class="eval-heading"><div><p class="eyebrow">AGENT 05 / BUSINESS INTELLIGENCE</p><h1>Business Intelligence Studio</h1><p>Explore owned data, ask verified questions, and compare explicit decisions.</p></div></div>
   <div id="message" class="eval-message" role="status" aria-live="polite"></div>
   <section class="eval-panel"><div class="section-heading"><div><p class="eyebrow">01 / SETUP</p><h2>Choose existing evidence</h2></div><span id="service-state" class="eval-pill">Checking service</span></div>
-    <div class="eval-form-grid"><label>Dataset<select id="dataset-select"><option value="">Loading</option></select></label><label>Data source<select id="source-select"><option value="original">Original uploaded data</option><option value="processed">Processed data</option></select></label><label>Processed run<select id="processed-select"><option value="">None</option></select></label><label>Analysis mode<select id="mode-select"><option value="data">Data analytics</option><option value="predictive">Predictive BI</option><option value="full">Full DSS evidence</option></select></label><label>Forecast<select id="forecast-select"><option value="">No forecast</option></select></label><label>Evaluation<select id="evaluation-select"><option value="">No evaluation</option></select></label><label>XAI explanation<select id="xai-select"><option value="">No XAI run</option></select></label></div>
+    <div class="eval-form-grid"><label>Dataset<select id="dataset-select"><option value="">Loading</option></select></label><label>Data source<select id="source-select"><option value="original">Original uploaded data</option><option value="processed">Detailed business data</option></select></label><label>Processed run<select id="processed-select"><option value="">None</option></select></label><label>Analysis mode<select id="mode-select"><option value="data">Data analytics</option><option value="predictive">Predictive BI</option><option value="full">Full DSS evidence</option></select></label><label>Forecast<select id="forecast-select"><option value="">No forecast</option></select></label><label>Evaluation<select id="evaluation-select"><option value="">No evaluation</option></select></label><label>XAI explanation<select id="xai-select"><option value="">No XAI run</option></select></label></div>
     <p class="eval-note">Original tabular data can be analyzed without preprocessing or forecasting. Predictive recommendations require a suitable evaluation decision.</p>
     <div class="eval-actions"><button id="run-button" class="btn btn-primary" type="button">Analyze dataset</button><span id="job-status" role="status" aria-live="polite"></span></div>
   </section>
   <section class="eval-panel"><p class="eyebrow">SAVED WORK</p><h2>Analysis history</h2><div id="history-list" class="eval-history">Loading</div></section>
   <div id="results" hidden>
+    <nav id="bi-tabs" aria-label="Analysis views"></nav>
     <section class="eval-panel"><div class="section-heading"><div><p class="eyebrow">02 / OVERVIEW</p><h2>Executive view</h2></div><a id="download-link" class="btn-secondary-agent" href="#">Download JSON report</a></div><p id="executive-summary"></p><div id="kpi-cards" class="bi-grid"></div><h3>Evidence-based findings</h3><div id="insights"></div><div id="predictive"></div><div class="eval-chart" id="forecast-chart-wrap" hidden><canvas id="forecast-chart"></canvas></div><div id="xai-summary"></div><p class="eval-note">Observed facts, model forecasts, and hypothetical scenarios are labelled separately.</p></section>
+    <section class="eval-panel">
+      <p class="eyebrow">HISTORICAL DATA</p><h2>Trends, segments and unusual periods</h2>
+      <p>Choose a time interval to track change, or group totals by a dimension for contribution analysis. Filters apply to this view. Select a group below to inspect its records.</p>
+      <form id="explore-form">
+        <div class="bi-grid">
+          <label>Objective<select id="objective"><option>Overview</option><option>Concentration</option><option>Investigate changes</option><option>Quality</option><option>Revenue</option><option>Expenses</option></select></label>
+          <label>Measure<select id="measure"></select></label>
+          <label>Calculation<select id="aggregation"></select></label>
+          <label>Weight for mean<select id="weight"></select></label>
+          <label>Group by<select id="dim"></select></label>
+          <label>Then by<select id="dim2"></select></label>
+          <label>Date column<select id="time-field"></select></label>
+          <label>Interval<select id="grain"></select></label>
+          <label>From<input type="date" id="start"></label>
+          <label>Through<input type="date" id="end"></label>
+          <label>Filter column<select id="filter-field"></select></label>
+          <label>Exact values<input id="matches" placeholder="Separate with commas"></label>
+          <label>Order<select id="direction"><option value="desc">Highest first</option><option value="asc">Lowest first</option><option value="time">Group or time order</option></select></label>
+          <label>Page size<input id="size" type="number" min="1" max="50" value="10" required></label>
+          <label>Second filter<select id="filter-two"></select></label>
+          <label>Other exact values<input id="other-values" placeholder="Separate with commas"></label>
+          <label>Hypothetical changes (%)<input id="assumptions" placeholder="-10, 0, 10"></label>
+          <label>Variation review (%)<input id="variation" type="number" min="1" max="10000" value="30" required></label>
+          <label>Pareto target (%)<input id="threshold" type="number" min="1" max="100" value="80" required></label>
+        </div>
+        <div class="bi-controls"><button class="btn btn-primary">Apply</button><button type="button" id="clear-query">Reset</button><label><input type="checkbox" id="records"> Browse records</label></div>
+      </form>
+      <div id="scope" role="status"></div>
+      <div class="bi-controls"><label>Chart <select id="display-chart"></select></label></div>
+      <div class="eval-chart" id="query-chart-wrap" hidden><canvas id="query-chart"></canvas></div>
+      <div id="query-result"></div>
+      <div class="bi-controls" id="downloads" hidden>
+        <button id="back-page">Previous</button><button id="next-page">Next</button>
+        <button id="save-xlsx">Excel workbook</button><button id="save-pdf">PDF report</button><button id="save-table">CSV page</button><button id="save-json">Report with query (JSON)</button>
+        <button id="save-chart">Chart PNG</button><button id="print-view">Print view</button>
+      </div>
+    </section>
     <section class="eval-panel"><p class="eyebrow">03 / DATASET EXPLORER</p><h2>Columns and records</h2><div class="eval-table-wrap"><table><thead><tr><th>Column</th><th>Type</th><th>Role</th><th>Missing</th><th>Unique</th></tr></thead><tbody id="dictionary"></tbody></table></div><details><summary>First 50 records</summary><div class="eval-table-wrap" id="preview"></div></details></section>
     <section class="eval-panel"><p class="eyebrow">04 / COLUMN ANALYTICS</p><h2>Inspect a column</h2><div class="bi-controls"><select id="column-select" aria-label="Column"></select><button id="column-button" class="btn btn-primary">Analyze column</button></div><div class="eval-chart" id="column-chart-wrap" hidden><canvas id="column-chart"></canvas></div><div id="column-result"></div></section>
     <section class="eval-panel"><p class="eyebrow">05 / RELATIONSHIPS</p><h2>Compare columns</h2><div class="bi-controls"><select id="left-select" aria-label="First column"></select><select id="right-select" aria-label="Second column"></select><button id="relationship-button" class="btn btn-primary">Analyze relationship</button></div><div class="eval-chart" id="relationship-chart-wrap" hidden><canvas id="relationship-chart"></canvas></div><div id="relationship-result"></div></section>
-    <section class="eval-panel"><p class="eyebrow">06 / ASK GLASSBOX</p><h2>Ask a supported data question</h2><p>Try “How many rows?”, “What is the average of &lt;column&gt;?”, “Total &lt;measure&gt; by &lt;category&gt;”, or “How reliable is the forecast?”</p><div class="bi-controls"><input id="question-input" type="text" maxlength="500" placeholder="Ask about your actual columns" aria-label="Question"><button id="question-button" class="btn btn-primary">Ask</button></div><div id="conversation" class="bi-conversation" aria-live="polite"></div></section>
+    <section class="eval-panel"><p class="eyebrow">06 / ASK GLASSBOX</p><h2>Ask a supported data question</h2><p>Try “How many rows?”, “What is the average of &lt;column&gt;?”, “Total &lt;measure&gt; by &lt;category&gt;”, or “How reliable is the forecast?”</p><div class="bi-controls"><input id="question-input" type="text" maxlength="500" placeholder="Ask about your actual columns" aria-label="Question"><button id="question-button" class="btn btn-primary">Ask</button></div><div id="suggestions" class="bi-controls"></div><div id="conversation" class="bi-conversation" aria-live="polite"></div><div id="question-status" role="status"></div>
+      <div class="eval-chart" id="answer-chart-wrap" hidden><canvas id="answer-chart"></canvas></div><div id="answer-table"></div></section>
     <section class="eval-panel"><p class="eyebrow">07 / KPIS &amp; SCENARIOS</p><h2>Explicit calculations</h2><div class="bi-controls"><input id="kpi-expression" placeholder="SUM(measure) / COUNT(measure)" aria-label="KPI formula"><button id="kpi-button" class="btn btn-primary">Calculate KPI</button></div><div id="kpi-result"></div><div class="bi-controls"><select id="scenario-column" aria-label="Scenario numeric column"></select><input id="scenario-percent" type="number" step="any" value="10" aria-label="Hypothetical percent change"><button id="scenario-button" class="btn btn-primary">Run arithmetic scenario</button></div><div id="scenario-result"></div></section>
     <section class="eval-panel"><p class="eyebrow">08 / DECISION TOOLS</p><h2>Compare explicit alternatives</h2><p>Provide criteria with names, weights summing to 1, and benefit or cost directions. Provide numeric values for each alternative.</p><label>Criteria JSON<textarea id="criteria-input" rows="4" placeholder='[{"name":"quality","weight":0.6,"direction":"benefit"},{"name":"cost","weight":0.4,"direction":"cost"}]'></textarea></label><label>Alternatives JSON<textarea id="alternatives-input" rows="4" placeholder='[{"name":"A","values":{"quality":8,"cost":100}},{"name":"B","values":{"quality":7,"cost":80}}]'></textarea></label><button id="decision-button" class="btn btn-primary">Compare alternatives</button><div id="decision-result"></div>
       <details><summary>AHP and TOPSIS</summary><p>AHP requires your positive reciprocal pairwise comparison matrix. TOPSIS uses the criteria and alternatives above.</p><label>AHP JSON<textarea id="ahp-input" rows="4" placeholder='{"names":["quality","cost"],"comparisons":[[1,2],[0.5,1]]}'></textarea></label><button id="ahp-button" class="btn btn-primary">Calculate AHP weights</button><div id="ahp-result"></div><button id="topsis-button" class="btn btn-primary">Rank with TOPSIS</button><div id="topsis-result"></div></details>
@@ -36,5 +76,6 @@
   </div>
 </main>
 <script src="/js/api.js"></script><script src="/js/bi.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="/vendor/chart.js"></script>
+<script src="/js/workspace.js"></script>
 </body></html>

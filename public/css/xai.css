@@ -2,3 +2,5 @@
 .xai-stat{padding:16px;border:1px solid #dce5e8;border-radius:10px;background:#f8fbfc}
 .xai-stat small{display:block;color:#51646f;margin-bottom:5px}.xai-stat strong{font-size:1.05rem;overflow-wrap:anywhere}
 .eval-panel table td{vertical-align:top}.xai-list{padding-left:20px}.xai-list li{margin:7px 0}
+
+.xai-chart{position:relative;height:300px;max-width:100%}#local-evidence{overflow-wrap:anywhere;max-height:240px;overflow:auto;margin:16px 0}.xai-stat:nth-child(3n+1){border-top:3px solid #2563eb}.xai-stat:nth-child(3n+2){border-top:3px solid #9333ea}.xai-stat:nth-child(3n){border-top:3px solid #0891b2}[hidden]{display:none!important}@media(max-width:768px){.xai-grid,.eval-form-grid{grid-template-columns:1fr!important}.evaluation-container{min-width:0;padding:12px}.eval-panel{min-width:0}.eval-table-wrap{max-width:100%;overflow:auto}}

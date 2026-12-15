@@ -1,3 +1,4 @@
+const {agentFetch}=require('../middleware/execution');
 const express = require('express');
 const path = require('path');
 const fs = require('fs');
@@ -37,7 +38,7 @@ const runForecastLimiter = rateLimit({
 async function callForecastingService(endpoint, body) {
   const url = `${FORECASTING_URL}${endpoint}`;
   try {
-    const response = await fetch(url, {
+    const response = await agentFetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body)
@@ -144,12 +145,16 @@ router.post('/precheck', authenticateToken, async (req, res) => {
     }
 
     const { dataset, absolutePath } = owned;
+    if (!dataset.date_column || !dataset.target_column || !dataset.frequency || dataset.frequency === 'irregular') {
+      return res.status(422).json({ success: false, message: 'This processing run has no reliable forecast series. Select a date, numeric target, and supported frequency.' });
+    }
 
     const precheckData = await callForecastingService('/precheck', {
       file_path: absolutePath,
       date_column: dataset.date_column,
       target_column: dataset.target_column,
-      frequency: dataset.frequency || 'D'
+      frequency: dataset.frequency || 'D',
+      evaluation_file_path: fs.existsSync(path.join(path.dirname(absolutePath), 'evaluation_source.csv')) ? path.join(path.dirname(absolutePath), 'evaluation_source.csv') : null
     });
 
     return res.json({
@@ -192,6 +197,10 @@ router.post('/run', authenticateToken, runForecastLimiter, async (req, res) => {
 
     const { dataset, absolutePath } = owned;
     const cfg = config || {};
+    if (JSON.stringify(cfg).length>90000 || (cfg.groups && cfg.external)) return res.status(400).json({success:false,message:"Choose one bounded group or external feature configuration."});
+    if (!dataset.date_column || !dataset.target_column || !dataset.frequency || dataset.frequency === 'irregular') {
+      return res.status(422).json({ success: false, message: 'This processing run has no reliable forecast series. Select a date, numeric target, and supported frequency.' });
+    }
 
     // Server-side validation of config values
     const horizon = parseInt(cfg.horizon || '12', 10);
@@ -199,7 +208,7 @@ router.post('/run', authenticateToken, runForecastLimiter, async (req, res) => {
       return res.status(400).json({ success: false, message: 'Forecast horizon must be an integer between 1 and 365.' });
     }
 
-    const allowedMetrics = ['rmse', 'mae', 'smape'];
+    const allowedMetrics = ['rmse', 'mae', 'mse', 'mape', 'smape', 'wape', 'mase'];
     const rankingMetric = (cfg.metric || 'rmse').toLowerCase();
     if (!allowedMetrics.includes(rankingMetric)) {
       return res.status(400).json({ success: false, message: `Invalid ranking metric. Must be one of: ${allowedMetrics.join(', ')}` });
@@ -220,8 +229,11 @@ router.post('/run', authenticateToken, runForecastLimiter, async (req, res) => {
     const selectedModels = [...new Set(['Seasonal Naive', ...(cfg.models === undefined ? allowedModels : cfg.models).filter(m => allowedModels.includes(m))])];
 
     const requestedHoldout = cfg.holdoutPercent === undefined ? 0.20 : Number(cfg.holdoutPercent);
-    if (!Number.isFinite(requestedHoldout) || requestedHoldout < 0.10 || requestedHoldout > 0.35) {
-      return res.status(400).json({ success: false, message: 'Holdout must be between 10% and 35%.' });
+    const holdoutStrategy = cfg.holdoutStrategy || 'percentage';
+    const holdoutCount = cfg.holdoutCount === undefined ? null : Number(cfg.holdoutCount);
+    if (!['percentage', 'count', 'horizon'].includes(holdoutStrategy) || !Number.isFinite(requestedHoldout) || requestedHoldout <= 0 || requestedHoldout >= 1 ||
+        (holdoutStrategy === 'count' && (!Number.isInteger(holdoutCount) || holdoutCount < 1))) {
+      return res.status(400).json({ success: false, message: 'Choose a valid holdout strategy and value.' });
     }
     const holdoutPercent = requestedHoldout;
     const confidenceLevels = cfg.confidenceLevels === undefined ? [0.80, 0.95] : cfg.confidenceLevels;
@@ -247,8 +259,10 @@ router.post('/run', authenticateToken, runForecastLimiter, async (req, res) => {
         JSON.stringify({
           horizon,
           metric: rankingMetric,
-          models: selectedModels,
+          models: selectedModels, groups:cfg.groups,external:cfg.external,
           holdoutPercent,
+          holdoutStrategy,
+          holdoutCount,
           confidenceLevels,
           source_dataset_id: dataset.source_dataset_id
         }),
@@ -272,9 +286,11 @@ router.post('/run', authenticateToken, runForecastLimiter, async (req, res) => {
           user_id: String(req.user.id),
           job_id: jobId,
           horizon: horizon,
-          selected_models: selectedModels,
+          selected_models: selectedModels, groups:cfg.groups || null,external:cfg.external || null,
           ranking_metric: rankingMetric,
           holdout_percent: holdoutPercent,
+          holdout_strategy: holdoutStrategy,
+          holdout_count: holdoutCount,
           confidence_levels: confidenceLevels,
           output_dir: outputDir,
           models_dir: modelsDir,

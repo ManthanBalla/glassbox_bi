@@ -116,6 +116,14 @@ document.addEventListener('DOMContentLoaded', () => {
       ['Baseline improvement', r.baseline.percent_rmse_improvement == null ? 'Unavailable' : `${fmt(r.baseline.percent_rmse_improvement, 1)}%`, 'RMSE'],
       ['Stability', r.stability.status, 'Chronological folds'],
       ['Evidence completeness', `${fmt(r.reliability.evidence_completeness, 0)}%`, 'Scoring dimensions available'] ];
+    $('requirements-evidence').innerHTML = (r.decision.requirements || []).map(item => `<p><strong>${esc(item.name)}</strong>: ${esc(item.status)}; value ${fmt(item.value)}; threshold ${fmt(item.threshold)}</p>`).join('') || 'Requirements unavailable for this historical run.';
+    $('simulate-button').onclick = () => {
+      const limit = Number($('simulate-variation').value);
+      if (!Number.isFinite(limit) || limit < 0) return;
+      const rows = (r.decision.requirements || []).map(item => item.name === 'fold_variation' ? {...item, status: item.value == null ? 'unavailable' : item.value <= limit ? 'passed' : 'failed'} : item);
+      const status = r.leakage.status === 'Confirmed leakage' ? 'REJECT' : !rows.length || rows.some(item => item.status === 'unavailable') || r.cross_validation.status !== 'available' ? 'INSUFFICIENT EVIDENCE' : rows.some(item => item.status === 'failed') ? 'REJECT' : 'ACCEPT WITH CAUTION';
+      $('simulation-result').textContent = `Original: ${r.decision.status}. Simulated: ${status}. Original run unchanged.`;
+    };
     $('overview-grid').innerHTML = cards.map(([label, value, detail]) => `<div class="eval-card"><div class="label">${esc(label)}</div><div class="value">${esc(value)}</div><div class="detail">${esc(detail)}</div></div>`).join('');
     $('metrics-body').innerHTML = Object.entries(r.metrics).map(([key, metric]) => `<tr><th title="${esc(metric.description)}">${esc(key.toUpperCase())}</th><td>${fmt(metric.value)}</td><td>${fmt(metric.baseline)}</td><td>${esc(metric.description)}. ${esc(metric.limitation)}.</td></tr>`).join('');
     $('baseline-summary').textContent = r.baseline.percent_rmse_improvement == null ? 'Comparable baseline unavailable.' :
@@ -123,8 +131,8 @@ document.addEventListener('DOMContentLoaded', () => {
     $('leaderboard-body').innerHTML = (r.forecast_report.leaderboard || []).map(model => `<tr><td>${esc(model.model_name)}</td><td>${esc(model.status)}</td><td>${fmt(model.rmse)}</td><td>${fmt(model.mae)}</td><td>${model.rank === 999 ? '—' : esc(model.rank)}</td></tr>`).join('') || '<tr><td colspan="5">Leaderboard unavailable.</td></tr>';
     const points = r.residuals.points || [];
     chart('accuracy-chart', 'line', points.map(p => p.date), [
-      { label: 'Actual', data: points.map(p => p.actual), borderColor: '#0d9488' },
-      { label: 'Predicted', data: points.map(p => p.predicted), borderColor: '#0284c7' }]);
+      { label: 'Actual', data: points.map(p => p.actual), borderColor: '#2563eb' },
+      { label: 'Predicted', data: points.map(p => p.predicted), borderColor: '#9333ea' }]);
     const cv = r.cross_validation;
     $('cv-summary').textContent = cv.status === 'available' ?
       `${cv.mode} windows · ${cv.plan?.folds ?? cv.folds?.length ?? 'unavailable'} folds · horizon ${cv.plan?.horizon ?? cv.horizon ?? 'unavailable'} · minimum training history ${cv.plan?.minimum_train ?? 'unavailable'}. Mean RMSE ${fmt(cv.mean_rmse)} · baseline on the same folds ${fmt(cv.mean_baseline_rmse)} · normalized variation ${fmt(r.stability.normalized_error_variation)} · baseline variation ${fmt(r.stability.baseline_normalized_variation)}. Stability: ${r.stability.status}. ${r.stability.reason || ''}` : cv.reason || 'Chronological validation unavailable.';
@@ -132,9 +140,9 @@ document.addEventListener('DOMContentLoaded', () => {
     $('folds-body').innerHTML = folds.map(f => `<tr><td>${esc(f.fold)}</td><td>${esc(f.train_start || f.reason || 'Unavailable')} to ${esc(f.train_end || '')}</td><td>${esc(f.validation_start || '')} to ${esc(f.validation_end || '')}</td><td>${fmt(f.metrics?.rmse)}</td><td>${fmt(f.baseline_metrics?.rmse)}</td></tr>`).join('') || '<tr><td colspan="5">No retrained folds available.</td></tr>';
     chart('fold-chart', 'bar', folds.filter(f => f.metrics).map(f => `Fold ${f.fold}`), [
       { label: 'Selected RMSE', data: folds.filter(f => f.metrics).map(f => f.metrics.rmse), backgroundColor: '#0284c7' },
-      { label: 'Baseline RMSE', data: folds.filter(f => f.metrics).map(f => f.baseline_metrics.rmse), backgroundColor: '#94a3b8' }]);
+      { label: 'Baseline RMSE', data: folds.filter(f => f.metrics).map(f => f.baseline_metrics.rmse), backgroundColor: '#f97316' }]);
     $('residual-summary').textContent = `${r.residuals.interpretation || r.residuals.reason || 'Unavailable'} Mean residual: ${fmt(r.residuals.mean)}; standard deviation: ${fmt(r.residuals.std)}. Large residuals: ${r.residuals.large_residual_indices?.length ?? 'unavailable'}.`;
-    chart('residual-chart', 'line', points.map(p => p.date), [{ label: 'Actual − predicted', data: points.map(p => p.residual), borderColor: '#0d9488' }]);
+    chart('residual-chart', 'line', points.map(p => p.date), [{ label: 'Actual − predicted', data: points.map(p => p.residual), borderColor: '#2563eb' }]);
     const histogram = r.residuals.histogram;
     chart('histogram-chart', 'bar', histogram?.counts.map((_, i) => `${fmt(histogram.edges[i])}–${fmt(histogram.edges[i+1])}`), [{ label: 'Count', data: histogram?.counts, backgroundColor: '#38bdf8' }]);
     chart('acf-chart', 'bar', r.residuals.acf?.map((_, i) => `Lag ${i}`), [{ label: 'ACF', data: r.residuals.acf, backgroundColor: '#0d9488' }]);
@@ -146,8 +154,8 @@ document.addEventListener('DOMContentLoaded', () => {
     $('interval-summary').innerHTML = ['80','95'].map(level => { const item = r.intervals[level]; return `<div class="eval-card"><div class="label">${level}% interval</div><div class="value">${item?.status === 'available' ? `${fmt(item.coverage,1)}% covered` : 'Unavailable'}</div><div class="detail">${esc(item?.reason || `Expected ${level}% · average width ${fmt(item?.average_width)} · outside ${item?.outside} · ${item?.warning || 'no calibration warning'}`)}</div></div>`; }).join('');
     const historical = r.intervals.historical_points || [];
     chart('interval-chart', 'line', historical.map(p => p.date), [
-      { label: 'Actual', data: historical.map(p => p.actual), borderColor: '#0d9488' },
-      { label: 'Predicted', data: historical.map(p => p.predicted), borderColor: '#0284c7' },
+      { label: 'Actual', data: historical.map(p => p.actual), borderColor: '#2563eb' },
+      { label: 'Predicted', data: historical.map(p => p.predicted), borderColor: '#9333ea' },
       { label: '80% lower', data: historical.map(p => p.lower_80), borderColor: '#94a3b8', borderDash: [4,4] },
       { label: '80% upper', data: historical.map(p => p.upper_80), borderColor: '#94a3b8', borderDash: [4,4] },
       { label: '95% lower', data: historical.map(p => p.lower_95), borderColor: '#cbd5e1', borderDash: [2,4] },
@@ -159,6 +167,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const list = (title, values) => values?.length ? `<h3>${esc(title)}</h3><ul>${values.map(value => `<li>${esc(value)}</li>`).join('')}</ul>` : '';
     const recommendations = (r.decision.recommendations || []).map(item => `<li><strong>${esc(item.action)}</strong><br>Reason: ${esc(item.reason)}<br>Evidence: ${esc(JSON.stringify(item.evidence))}<br>Purpose: ${esc(item.expected_purpose)}</li>`).join('');
     $('decision-details').innerHTML = list('Reasons', r.decision.reasons) + list('Strengths', r.decision.strengths) + list('Weaknesses', r.decision.weaknesses) + (recommendations ? `<h3>Recommended actions</h3><ul>${recommendations}</ul>` : '') + list('Usage limitations', r.decision.usage_limitations) + `<p>Suitable for downstream business analysis: <strong>${r.decision.downstream_suitable ? 'Yes, subject to limitations above' : 'No'}</strong></p>`;
+    if (r.group_evaluations?.length) $('decision-details').innerHTML += `<h3>Independent group results</h3>${r.group_evaluations.map(g=>
+      `<details><summary>${esc(Object.values(g.key).join(' / '))} &middot; ${esc(g.model)} &middot; ${esc(g.decision?.status || g.decision || 'Unassessed')}</summary>
+      <pre>${esc(JSON.stringify(g,null,2))}</pre></details>`).join('')}`;
     $('results').scrollIntoView({ behavior: 'smooth' });
   }
   $('dataset-select').addEventListener('change', selectDataset);

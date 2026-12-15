@@ -374,6 +374,7 @@ async function loadDatasets() {
 
   try {
     const res = await api.get('/api/datasets');
+    document.dispatchEvent(new Event('gb:library'));
     if (!res.success) return;
 
     const datasets = res.datasets;

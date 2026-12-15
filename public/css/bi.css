@@ -5,3 +5,31 @@
 .bi-conversation{display:grid;gap:10px;margin-top:16px}.bi-message{border:1px solid #d7e5e5;border-radius:10px;padding:12px;white-space:pre-wrap}
 .bi-message.question{background:#f3f8ff}.bi-message.answer{background:#f7faf8}.bi-note{color:#526775;font-size:.9rem}
 .eval-panel textarea{width:100%;margin:8px 0 14px}.eval-panel table td{vertical-align:top}
+
+#results [hidden]{display:none!important}
+#bi-tabs{display:flex;flex-wrap:wrap;gap:6px;padding:10px 0;margin-top:18px}
+#bi-tabs button,.bi-controls button:not(.btn),button[data-row]{padding:9px 13px;border:1px solid #c7d7df;color:#184560;background:white;border-radius:8px;font-weight:600;cursor:pointer}
+#bi-tabs [aria-pressed=true],#bi-tabs button:hover,.bi-controls button:not(.btn):hover{color:white;background:#125663}
+#results button:disabled{opacity:.5;cursor:default}
+.bi-grid label{display:grid;gap:6px;font-weight:600;color:#345163;min-width:0}
+.bi-grid select,.bi-grid input{min-width:0;width:100%;height:40px;padding:6px;border:1px solid #bdcdd4;border-radius:7px;background:white;color:#163345}
+.bi-controls input[type=checkbox]{min-width:0}
+#scope{font-weight:600;margin:16px 0;color:#105567}
+#results details{margin:12px 0}#results summary{cursor:pointer;font-weight:600}
+#results pre{max-height:360px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+#results .eval-table-wrap{max-height:480px;overflow:auto}
+#results table{width:100%;font-variant-numeric:tabular-nums}
+#results th{position:sticky;top:0;background:#ecf4f6;color:#173d50}
+#results,#results section,.bi-message,.bi-conversation,.bi-grid>*{min-width:0;overflow-wrap:anywhere}
+@media(max-width:640px){
+.bi-controls>*{max-width:100%;min-width:0!important}#bi-tabs{flex-wrap:nowrap;overflow:auto}#bi-tabs button{flex:none}
+.bi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.bi-card{padding:10px}.bi-card strong{font-size:1rem}
+}
+@media print{.navbar,main>section,#bi-tabs,form,#downloads,button,.eval-heading{display:none!important}#results .eval-table-wrap{max-height:none;overflow:visible}}
+
+#kpi-cards .bi-card{border-top:4px solid #0d9488}
+#kpi-cards .bi-card:nth-child(4n+2){border-top-color:#5061b2;background:#f6f7ff}
+#kpi-cards .bi-card:nth-child(4n+3){border-top-color:#c58223;background:#fffbf0}
+#kpi-cards .bi-card:nth-child(4n+4){border-top-color:#0076a8;background:#f1faff}
+#bi-tabs button:focus-visible,#results button:focus-visible{outline:3px solid #ce8515;outline-offset:2px}

@@ -22,7 +22,7 @@ app.set('trust proxy', 1);
 
 // Core Middleware
 app.use(cors({
-  origin: true,
+  origin: process.env.FRONTEND_ORIGIN || false,
   credentials: true
 }));
 
@@ -32,6 +32,9 @@ app.use(cookieParser());
 
 // CSRF Cookie Init & Protection Middleware
 app.use(csrfMiddleware);
+
+// Serve only the browser bundle from the installed chart package.
+app.get('/vendor/chart.js', (_req, res) => res.sendFile(path.join(__dirname, '..', 'node_modules', 'chart.js', 'dist', 'chart.umd.min.js')));
 
 // Serve static frontend files
 app.use(express.static(path.join(__dirname, '..', 'public')));
@@ -57,6 +60,7 @@ app.get('/api/health', (req, res) => {
 });
 
 // API Routes
+require('./middleware/execution').install(app);
 app.use('/api/auth', authRoutes);
 app.use('/api/datasets', datasetsRoutes);
 app.use('/api/agents/preprocessing', preprocessingRoutes);
@@ -118,12 +122,14 @@ app.use('/api', (req, res) => {
   res.status(404).json({ success: false, message: 'API route not found' });
 });
 
+app.use((req,res)=>res.status(404).sendFile(path.join(__dirname,'..','public','404.html')));
+
 // Global Error Handler
 app.use((err, req, res, next) => {
   console.error('[Global Server Error]', err);
   res.status(err.status || 500).json({
     success: false,
-    message: err.message || 'An unexpected server error occurred.'
+    message: process.env.NODE_ENV === 'production' ? 'Unable to complete the request.' : err.message || 'An unexpected server error occurred.'
   });
 });
 

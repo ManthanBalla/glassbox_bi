@@ -8,7 +8,7 @@ import pandas as pd
 import numpy as np
 
 
-def compute_data_quality_score(df: pd.DataFrame) -> Dict[str, Any]:
+def compute_data_quality_score(df: pd.DataFrame, semantic_roles=None) -> Dict[str, Any]:
     """
     Computes a Data Quality Score (0–100) based on 5 quality dimensions:
     - Missing Values Penalty (up to 40 pts)
@@ -66,7 +66,9 @@ def compute_data_quality_score(df: pd.DataFrame) -> Dict[str, Any]:
             if has_currency or has_pct or has_placeholders:
                 dirty_type_penalty = min(10.0, dirty_type_penalty + 2.5)
 
-    deductions = missing_penalty + dup_penalty + const_penalty + severe_missing_penalty + dirty_type_penalty
+    ambiguous = [item["column"] for item in (semantic_roles or []) if item.get("manual_confirmation_required")]
+    semantic_penalty = min(10.0, 10.0 * len(ambiguous) / total_cols)
+    deductions = missing_penalty + dup_penalty + const_penalty + severe_missing_penalty + dirty_type_penalty + semantic_penalty
     score = max(0.0, min(100.0, round(100.0 - deductions, 1)))
 
     return {
@@ -82,6 +84,11 @@ def compute_data_quality_score(df: pd.DataFrame) -> Dict[str, Any]:
             "severe_missing_columns": severe_cols,
             "severe_missing_penalty": round(severe_missing_penalty, 1),
             "dirty_type_penalty": round(dirty_type_penalty, 1),
+            "semantic_penalty": round(semantic_penalty, 1),
+            "ambiguous_columns": ambiguous,
+            "formula": "100 - missing - duplicate - constant - severe_missing - dirty_type - semantic penalties; clamped to [0,100]",
+            "penalty_caps": {"missing": 40, "duplicate": 20, "constant": 15, "severe_missing": 15, "dirty_type": 10, "semantic": 10},
+            "limitations": ["Heuristic assessment, not a calibrated probability; semantic roles may require human confirmation."],
             "total_deductions": round(deductions, 1)
         }
     }
@@ -315,13 +322,13 @@ def compute_forecast_readiness_score(
                     "reason": "Target variance is tight with no outlier spread."
                 })
         else:
-            points += 10.0
+            points += 5.0
             checklist.append({
                 "check": "Outlier Containment",
-                "status": "pass",
-                "score": 10,
+                "status": "warn",
+                "score": 5,
                 "max_score": 10,
-                "reason": "Sample size too small for statistical outlier isolation."
+                "reason": "Sample size too small to assess statistical outliers reliably."
             })
 
     final_score = max(0.0, min(100.0, round(points, 1)))
@@ -340,5 +347,9 @@ def compute_forecast_readiness_score(
     return {
         "readiness_score": final_score,
         "overall_status": overall_status,
+        "status_label": "Not suitable for forecasting" if has_fail else "Ready with warnings" if has_warn else "Ready",
+        "score_kind": "heuristic assessment",
+        "formula": "sum of observation count (25), target integrity (25), temporal integrity (25), frequency regularity (15), outlier containment (10)",
+        "limitations": ["Readiness does not guarantee low forecast error.", "Target gaps and feature availability require downstream training-aware handling."],
         "checklist": checklist
     }

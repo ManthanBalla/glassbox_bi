@@ -4,20 +4,22 @@ Executes the portfolio of 7 models, chronological holdout evaluation, model sele
 full refit with 80%/95% prediction intervals, explainability audit logging, and XAI artifact export.
 """
 
+import hashlib
+import sys
+from pathlib import Path
+sys.path.append(str(Path(__file__).resolve().parents[2]))
+from agents.lineage import sha,require
 import os
 import json
 import logging
 import time
-import warnings
 import importlib.util
 from typing import Dict, Any, Optional, List, Tuple
 import numpy as np
 import pandas as pd
 import joblib
 
-warnings.filterwarnings("ignore")
-
-from metrics import evaluate_forecast
+from metrics import evaluate_forecast, METRIC_DEFINITIONS
 from models import (
     BaseModelWrapper,
     SeasonalNaiveWrapper,
@@ -45,6 +47,8 @@ class ForecastingPipeline:
         selected_models: Optional[List[str]] = None,
         ranking_metric: str = "rmse",
         holdout_percent: float = 0.20,
+        holdout_strategy: str = "percentage",
+        holdout_count: Optional[int] = None,
         confidence_levels: Optional[List[float]] = None,
         output_dir: Optional[str] = None,
         models_dir: Optional[str] = None,
@@ -76,7 +80,15 @@ class ForecastingPipeline:
         default_models = ["Seasonal Naive", "ETS (Exponential Smoothing)", "ARIMA / SARIMA", "Prophet", "LightGBM", "LSTM", "Theta"]
         self.selected_models = list(dict.fromkeys(["Seasonal Naive"] + (default_models if selected_models is None else selected_models)))
         self.ranking_metric = ranking_metric.lower()
+        if self.ranking_metric not in ("rmse", "mae", "mape", "smape", "wape", "mase", "mse"):
+            raise ValueError("Ranking metric must be a supported lower-is-better error measure.")
         self.holdout_percent = float(holdout_percent)
+        self.holdout_strategy = holdout_strategy
+        self.holdout_count = int(holdout_count) if holdout_count is not None else None
+        if self.holdout_strategy not in ("percentage", "count", "horizon"):
+            raise ValueError("Holdout strategy must be percentage, count, or horizon.")
+        if not 0 < self.holdout_percent < 1:
+            raise ValueError("Holdout percentage must be between 0 and 1.")
         self.confidence_levels = sorted(set(confidence_levels if confidence_levels is not None else [0.80, 0.95]))
         if not self.confidence_levels or any(level not in (0.80, 0.95) for level in self.confidence_levels):
             raise ValueError("Prediction bounds must include 80%, 95%, or both.")
@@ -88,6 +100,10 @@ class ForecastingPipeline:
         self.evaluation_file_path = evaluation_file_path
         self.preprocessing_recipe = preprocessing_recipe or {}
         self.preprocessing_contract = preprocessing_contract or {}
+        self.group_options=None
+        self.feature_options=None
+        self.external=None
+        self.feature_contract={}
         self.evaluation_note = "Legacy processed dataset used for evaluation. Historical preprocessing may have used future holdout information."
 
         # Runtime State
@@ -106,6 +122,11 @@ class ForecastingPipeline:
         self.future_forecast_df: Optional[pd.DataFrame] = None
         self.warnings: List[str] = []
         self.features_engineered: List[str] = []
+        self.seasonal_evidence: Dict[str, Any] = {}
+        self.baseline_model_name = "Seasonal Naive"
+        self.holdout_model_obj: Optional[BaseModelWrapper] = None
+        self.final_model_obj: Optional[BaseModelWrapper] = None
+        self.effective_holdout_count: Optional[int] = None
 
     def _log_action(self, step_name: str, action: str, description: str, model_name: Optional[str] = None):
         self.step_counter += 1
@@ -120,10 +141,21 @@ class ForecastingPipeline:
         self.actions.append(entry)
         logger.info(f"[{step_name}] {description}")
 
-    def _set_progress(self, stage: str):
+    def _set_progress(self, stage: str,model=None):
+        if (Path(self.output_dir)/".cancelled").exists() or (getattr(self,"group_identity",None) and (Path(self.output_dir).parent.parent/".cancelled").exists()):
+            raise RuntimeError("Run cancelled")
         os.makedirs(self.output_dir, exist_ok=True)
         with open(os.path.join(self.output_dir, "progress.json"), "w", encoding="utf-8") as handle:
-            json.dump({"stage": stage}, handle)
+            json.dump({"stage":stage,"model":model},handle)
+
+    def requested_holdout_count(self, observations: int) -> int:
+        if self.holdout_strategy == "percentage":
+            return int(np.ceil(observations * self.holdout_percent))
+        if self.holdout_strategy == "count":
+            if self.holdout_count is None or self.holdout_count < 1:
+                raise ValueError("Fixed holdout requires a positive observation count.")
+            return self.holdout_count
+        return self.requested_horizon
 
     # =========================================================================
     # STEP 1: LOAD
@@ -137,6 +169,12 @@ class ForecastingPipeline:
         if not os.path.isfile(real_path):
             raise ValueError("Invalid file path provided.")
 
+        for name,expected in (self.preprocessing_contract.get("artifact_hashes") or {}).items():
+            if Path(name).name!=name:
+                raise ValueError("Invalid processing manifest")
+            require(Path(real_path).parent/name,expected)
+        if self.preprocessing_contract.get("user_id") is not None and str(self.preprocessing_contract["user_id"])!=str(self.user_id):
+            raise ValueError("Processing owner mismatch")
         df = pd.read_csv(real_path)
 
         if self.date_column not in df.columns:
@@ -176,20 +214,9 @@ class ForecastingPipeline:
         df = self.df
         total_rows = len(df)
 
-        # Infer seasonal period from frequency
+        # Seasonal evidence is assessed after the chronological split.
         freq_prefix = self.frequency[0] if self.frequency else "D"
-        if freq_prefix in ["D"]:
-            self.seasonal_period = 7
-        elif freq_prefix in ["W"]:
-            self.seasonal_period = 52
-        elif freq_prefix in ["M"]:
-            self.seasonal_period = 12
-        elif freq_prefix in ["Q"]:
-            self.seasonal_period = 4
-        elif freq_prefix in ["Y", "A"]:
-            self.seasonal_period = 1
-        else:
-            self.seasonal_period = 7
+        self.seasonal_period = 1
 
         errors = []
         warnings = []
@@ -206,24 +233,28 @@ class ForecastingPipeline:
         # Check target nulls
         null_count = int(df[self.target_column].isnull().sum())
         if null_count > 0:
-            errors.append(f"Target column '{self.target_column}' contains {null_count} null/missing values.")
+            if self.evaluation_file_path and os.path.isfile(self.evaluation_file_path):
+                warnings.append(f"Target has {null_count} unobserved periods. Training imputation will be fitted after the chronological split; holdout gaps will not be scored.")
+            else:
+                errors.append(f"Target column '{self.target_column}' contains {null_count} null/missing values.")
 
         # Check target constant
         target_std = float(df[self.target_column].std()) if total_rows > 1 else 0.0
         if target_std == 0.0 or np.isnan(target_std):
             errors.append(f"Target column '{self.target_column}' is constant with zero variance.")
 
-        # Minimum observations check
+        requested_holdout = self.requested_holdout_count(total_rows)
+        if requested_holdout >= total_rows - 1:
+            errors.append(f"Requested {requested_holdout} holdout observations leave fewer than two training observations from {total_rows} total. Reduce the holdout; no setting was changed automatically.")
         if total_rows < 24:
-            errors.append(f"Insufficient history: dataset has {total_rows} rows. Minimum 24 observations required for time-series forecasting.")
+            warnings.append(f"Short history ({total_rows} rows): only simple models may be eligible.")
         elif total_rows < 50:
             warnings.append(f"Small sample size ({total_rows} rows). Models may experience reduced statistical reliability below 50 observations.")
 
         # Check maximum horizon vs history
         max_allowed_horizon = max(3, int(total_rows * 0.5))
         if self.horizon > max_allowed_horizon:
-            warnings.append(f"Requested horizon ({self.horizon}) exceeds 50% of history length ({total_rows} rows). Clamping horizon to {max_allowed_horizon}.")
-            self.horizon = max_allowed_horizon
+            warnings.append(f"Requested horizon ({self.horizon}) exceeds half of history ({total_rows}); uncertainty may be high. The request is preserved.")
 
         # Suggested horizon by frequency
         suggested_horizons = {"D": 30, "W": 12, "M": 12, "Q": 4, "Y": 3}
@@ -239,6 +270,9 @@ class ForecastingPipeline:
             "is_valid": is_valid,
             "total_rows": total_rows,
             "seasonal_period": self.seasonal_period,
+            "requested_holdout_observations": requested_holdout,
+            "holdout_strategy": self.holdout_strategy,
+            "effective_holdout_percent": round(100 * requested_holdout / total_rows, 2) if total_rows else None,
             "suggested_horizon": suggested_horizon,
             "errors": errors,
             "warnings": warnings,
@@ -276,11 +310,50 @@ class ForecastingPipeline:
     # =========================================================================
     # STEP 3: MODEL ELIGIBILITY CHECK
     # =========================================================================
+    def detect_training_seasonality(self) -> Dict[str, Any]:
+        if self.train_df is None:
+            self.step5_split()
+        y = pd.to_numeric(self.train_df[self.target_column], errors="coerce").to_numpy(dtype=float)
+        n = len(y)
+        prefix = self.frequency.upper()[0]
+        spacing = self.train_df[self.date_column].diff().dropna().dt.total_seconds().median() / 86400 if n > 1 else np.nan
+        candidates = []
+        if prefix == "H":
+            candidates = [24, 168]
+        elif prefix == "B":
+            candidates = [5]
+        elif prefix == "D":
+            candidates = [7]
+        elif prefix in ("W", "M", "Q") and np.isfinite(spacing) and spacing > 0:
+            candidates = [max(2, round(365.2425 / spacing))]
+        candidates = [lag for lag in candidates if n >= 2 * lag and lag > 1]
+        t = np.arange(n, dtype=float)
+        detrended = y - np.polyval(np.polyfit(t, y, 1), t) if n >= 8 else y
+        evidence = []
+        for lag in candidates:
+            left, right = detrended[:-lag], detrended[lag:]
+            strength = float(np.corrcoef(left, right)[0, 1]) if np.std(left) > 1e-12 and np.std(right) > 1e-12 else None
+            evidence.append({"period": lag, "strength": round(strength, 4) if strength is not None and np.isfinite(strength) else None,
+                             "training_cycles": round(n / lag, 2)})
+        supported = [item for item in evidence if item["strength"] is not None and item["strength"] >= .35]
+        chosen = max(supported, key=lambda item: item["strength"]) if supported else None
+        self.seasonal_period = chosen["period"] if chosen else 1
+        self.seasonal_evidence = {"frequency": self.frequency, "training_observations": n,
+                                  "anchor": self.frequency.split("-", 1)[1] if "-" in self.frequency else None,
+                                  "candidates": evidence, "detected_period": chosen["period"] if chosen else None,
+                                  "seasonal_strength": chosen["strength"] if chosen else None,
+                                  "decision": "Training-only detrended lag correlation >= 0.35 with at least two cycles" if chosen else "No candidate met the two-cycle and strength requirements; use nonseasonal configuration"}
+        self._log_action("SEASONALITY", "training_only_detection", self.seasonal_evidence["decision"])
+        return self.seasonal_evidence
+
     def step3_check_eligibility(self) -> Dict[str, Dict[str, Any]]:
         if not self.validation_result:
             self.step2_validate()
-
-        N = len(self.df)
+        if self.train_df is None:
+            self.step5_split()
+        if not self.seasonal_evidence:
+            self.detect_training_seasonality()
+        N = len(self.train_df)
         m = self.seasonal_period
         eligibility = {}
 
@@ -288,7 +361,7 @@ class ForecastingPipeline:
         eligibility["Seasonal Naive"] = {
             "eligible": True,
             "status": "ok",
-            "reason": f"Baseline model repeats the previous seasonal cycle (period m={m}). Always eligible."
+            "reason": f"{'Seasonal naive' if m > 1 else 'Naive'} baseline using training-only seasonal evidence (m={m})."
         }
 
         # 2. ETS
@@ -296,9 +369,11 @@ class ForecastingPipeline:
             ets_reason = f"Eligible: {N} rows provide at least 2 full seasonal cycles ({2 * m} needed) for additive trend and seasonal components."
         else:
             ets_reason = f"Eligible: using non-seasonal trend smoothing because {N} rows is less than 2 seasonal cycles ({2 * m} needed)."
+        if N < 8:
+            ets_reason = f"ETS skipped: requires at least 8 training observations, found {N}."
         eligibility["ETS (Exponential Smoothing)"] = {
-            "eligible": True,
-            "status": "ok",
+            "eligible": N >= 8,
+            "status": "ok" if N >= 8 else "skipped",
             "reason": ets_reason
         }
 
@@ -307,9 +382,11 @@ class ForecastingPipeline:
             arima_reason = f"Eligible: {N} observations sufficient for seasonal SARIMA order search."
         else:
             arima_reason = f"Eligible: using non-seasonal ARIMA order search (p,d,q) based on AIC."
+        if N < 8:
+            arima_reason = f"ARIMA skipped: requires at least 8 training observations, found {N}."
         eligibility["ARIMA / SARIMA"] = {
-            "eligible": True,
-            "status": "ok",
+            "eligible": N >= 8,
+            "status": "ok" if N >= 8 else "skipped",
             "reason": arima_reason
         }
 
@@ -334,11 +411,11 @@ class ForecastingPipeline:
             }
 
         # 5. LightGBM
-        if N < 50:
+        if N < max(50, m + 5):
             eligibility["LightGBM"] = {
                 "eligible": False,
                 "status": "skipped",
-                "reason": f"LightGBM skipped: requires at least 50 observations to train gradient boosting trees effectively without overfitting, found {N}."
+                "reason": f"LightGBM skipped: requires at least {max(50, m + 5)} training observations for lags and fitting, found {N}."
             }
         else:
             eligibility["LightGBM"] = {
@@ -348,8 +425,7 @@ class ForecastingPipeline:
             }
 
         # 6. LSTM: the training slice must contain a 24-step window plus 12 targets.
-        prospective_holdout = max(3, min(self.horizon, max(3, int(np.floor(self.holdout_percent * N)))))
-        training_rows = N - prospective_holdout
+        training_rows = N
         if importlib.util.find_spec("torch") is None:
             eligibility["LSTM"] = {
                 "eligible": False,
@@ -390,6 +466,11 @@ class ForecastingPipeline:
             }
 
         for model_name, decision in eligibility.items():
+            required = {"Seasonal Naive": max(2, m), "ETS (Exponential Smoothing)": 8,
+                        "ARIMA / SARIMA": 8, "Prophet": 30, "LightGBM": max(50, m + 5),
+                        "LSTM": 36, "Theta": 12}[model_name]
+            decision.update({"required_observations": required, "available_training_observations": N,
+                             "seasonal_period": m, "configuration": "seasonal" if m > 1 else "nonseasonal"})
             if model_name not in self.selected_models:
                 decision.update({"eligible": False, "status": "skipped", "reason": "Skipped: not selected for this forecasting run."})
 
@@ -441,12 +522,10 @@ class ForecastingPipeline:
         df = self.df
         N = len(df)
         
-        # Holdout periods: min(horizon, 20% of rows), at least 3
-        pct_holdout = max(3, int(np.floor(self.holdout_percent * N)))
-        H = min(self.horizon, pct_holdout)
-        H = max(3, H)
-        if H >= N:
-            H = max(1, int(N * 0.2))
+        H = self.requested_holdout_count(N)
+        if H < 1 or H >= N - 1:
+            raise ValueError(f"Requested holdout of {H} observations is infeasible for {N} observations; at least two training observations are required.")
+        self.effective_holdout_count = H
 
         train_size = N - H
         self.train_df = df.iloc[:train_size].copy().reset_index(drop=True)
@@ -467,6 +546,10 @@ class ForecastingPipeline:
                 if self.preprocessing_recipe.get("outlier_method") == "zscore":
                     center, spread = training_target.mean(), training_target.std()
                     lower, upper = center - 3 * spread, center + 3 * spread
+                elif self.preprocessing_recipe.get("outlier_method") in ("modified_zscore", "mad"):
+                    center = training_target.median()
+                    spread = (training_target - center).abs().median()
+                    lower, upper = center - (3.5 / .6745) * spread, center + (3.5 / .6745) * spread
                 else:
                     q1, q3 = training_target.quantile(.25), training_target.quantile(.75)
                     lower, upper = q1 - 1.5 * (q3 - q1), q3 + 1.5 * (q3 - q1)
@@ -485,7 +568,7 @@ class ForecastingPipeline:
         self._log_action(
             step_name="CHRONOLOGICAL_SPLIT",
             action="dataset_split",
-            description=f"Chronological holdout split: {train_size} training periods ({train_start} to {train_end}) and {H} holdout evaluation periods ({holdout_start} to {holdout_end}). No data shuffled."
+            description=f"Chronological {self.holdout_strategy} holdout: {train_size} training periods ({train_start} to {train_end}) and {H} holdout periods ({holdout_start} to {holdout_end}), {100 * H / N:.2f}% effective. Horizon {self.horizon} is independent. No data shuffled."
         )
         return self.train_df, self.holdout_df
 
@@ -539,6 +622,9 @@ class ForecastingPipeline:
             # Model is eligible: train and predict
             try:
                 t0 = time.time()
+                self._set_progress("training",m_name)
+                if isinstance(model,LightGBMWrapper):
+                    model.external=self.external
                 model.fit(train_series, train_dates, freq, m)
                 preds = model.predict(H)
                 fit_secs = time.time() - t0
@@ -560,24 +646,20 @@ class ForecastingPipeline:
                     "model_name": m_name,
                     "status": "ok",
                     "skip_reason": None,
-                    "mae": metrics["mae"],
-                    "rmse": metrics["rmse"],
-                    "mape": metrics["mape"],
-                    "smape": metrics["smape"],
-                    "mase": metrics["mase"],
-                    "beats_baseline": metrics["beats_baseline"],
-                    "train_seconds": round(fit_secs, 3),
+                    **{key: value for key, value in metrics.items() if key != "metric_definitions"},
+                    "excluded_observations": H - int(observed_mask.sum()),
+                    "train_seconds": round(model.fit_time_seconds, 3),
+                    "predict_seconds": round(max(0, fit_secs - model.fit_time_seconds), 3),
                     "hyperparameters": model.hyperparameters,
                     "model_instance": model
                 }
                 results.append(res_entry)
 
-                mase_str = f"MASE {metrics['mase']}" + (" (beats baseline)" if metrics["beats_baseline"] else " (does not beat baseline)")
                 self._log_action(
                     step_name="TRAIN_AND_EVALUATE",
                     model_name=m_name,
                     action="model_evaluated",
-                    description=f"{m_name} trained in {round(fit_secs, 2)}s. Holdout RMSE: {metrics['rmse']}, MAE: {metrics['mae']}, sMAPE: {metrics['smape']}%, {mase_str}."
+                    description=f"{m_name} trained in {round(fit_secs, 2)}s. Holdout RMSE: {metrics['rmse']}, MAE: {metrics['mae']}, sMAPE: {metrics['smape']}%, MASE: {metrics['mase']}. Baseline comparison follows after all candidates finish."
                 )
 
             except Exception as e:
@@ -599,6 +681,20 @@ class ForecastingPipeline:
                     description=f"{m_name} failed during holdout training: {str(e)}"
                 )
 
+        baseline = next((entry for entry in results if entry["model_name"] == self.baseline_model_name and entry["status"] == "ok"), None)
+        baseline_error = baseline.get(self.ranking_metric) if baseline else None
+        for entry in results:
+            score = entry.get(self.ranking_metric)
+            comparable = entry["status"] == "ok" and score is not None and baseline_error is not None
+            is_baseline = entry["model_name"] == self.baseline_model_name
+            tolerance = max(1e-9, abs(baseline_error or 0) * 1e-9)
+            tie = bool(comparable and abs(score - baseline_error) <= tolerance)
+            entry.update({"baseline_model": self.baseline_model_name, "baseline_metric_value": baseline_error,
+                          "model_metric_value": score, "baseline_improvement_percent":
+                          round(100 * (baseline_error - score) / baseline_error, 4) if comparable and baseline_error > 0 else None,
+                          "beats_baseline": bool(comparable and not is_baseline and score < baseline_error - tolerance),
+                          "is_baseline": is_baseline, "baseline_tie": tie,
+                          "comparison_eligible": bool(comparable)})
         self.model_results = results
         return results
 
@@ -612,7 +708,7 @@ class ForecastingPipeline:
             raise RuntimeError("No forecasting model could be successfully fitted to this dataset. Review target values, history length, frequency, and model selection.")
 
         # Rank ascending by the chosen metric (lowest error wins)
-        valid_results.sort(key=lambda x: x[self.ranking_metric])
+        valid_results.sort(key=lambda x: (x[self.ranking_metric], x["model_name"] != self.baseline_model_name, x["model_name"]))
 
         for rank, r in enumerate(valid_results, start=1):
             r["rank"] = rank
@@ -625,13 +721,14 @@ class ForecastingPipeline:
         winner = valid_results[0]
         self.winner_model_name = winner["model_name"]
         self.winner_model_obj = winner.get("model_instance")
+        self.holdout_model_obj = self.winner_model_obj
 
         # Baseline check warning
-        baseline_model = next((r for r in valid_results if r["model_name"] == "Seasonal Naive"), None)
-        any_beat_baseline = bool(baseline_model and any(r[self.ranking_metric] < baseline_model[self.ranking_metric] for r in valid_results if r["model_name"] != "Seasonal Naive"))
+        baseline_model = next((r for r in valid_results if r["model_name"] == self.baseline_model_name), None)
+        any_beat_baseline = any(r.get("beats_baseline") for r in valid_results)
 
         if not any_beat_baseline and len(valid_results) > 1:
-            warn_text = f"Seasonal Naive remained strongest on holdout {self.ranking_metric.upper()}; a more complex model was not forced to win."
+            warn_text = f"{self.baseline_model_name} remained strongest on holdout {self.ranking_metric.upper()}; a more complex model was not forced to win."
             self.warnings.append(warn_text)
             self._log_action(
                 step_name="MODEL_SELECTION",
@@ -662,7 +759,12 @@ class ForecastingPipeline:
         if not self.winner_model_name:
             self.step8_select_winner()
 
-        full_series = self.df[self.target_column]
+        full_series = self.df[self.target_column].copy()
+        if full_series.isna().any():
+            full_series = (full_series.ffill() if self.preprocessing_recipe.get("imputation_strategy") == "forward_fill"
+                           else full_series.interpolate(method="linear")).ffill().bfill()
+            self._log_action("REFIT_PREPROCESSING", "fit_full_history",
+                             "Filled unobserved target periods from the complete observed history for the final refit; holdout scores still use observed values only.")
         full_dates = self.df[self.date_column]
         freq = self.frequency
         m = self.seasonal_period
@@ -679,16 +781,52 @@ class ForecastingPipeline:
             "Theta": ThetaWrapper
         }
 
-        model_cls = winner_class_map.get(self.winner_model_name, SeasonalNaiveWrapper)
+        if self.winner_model_name not in winner_class_map:
+            raise ValueError(f"Cannot refit unknown selected model: {self.winner_model_name}")
+        model_cls = winner_class_map[self.winner_model_name]
         final_model = model_cls()
+        if self.holdout_model_obj and self.winner_model_name in ("ARIMA / SARIMA","Prophet","ETS (Exponential Smoothing)"):
+            final_model.fixed_configuration=self.holdout_model_obj.hyperparameters
 
         t0 = time.time()
+        if isinstance(final_model,LightGBMWrapper):
+            final_model.external=self.external
+            final_model.fixed_configuration=self.holdout_model_obj.hyperparameters
         final_model.fit(full_series, full_dates, freq, m)
         refit_time = time.time() - t0
 
         point_preds = final_model.predict(H)
         lower_80, upper_80 = final_model.predict_interval(H, level=0.80) if 0.80 in self.confidence_levels else (np.full(H, np.nan), np.full(H, np.nan))
         lower_95, upper_95 = final_model.predict_interval(H, level=0.95) if 0.95 in self.confidence_levels else (np.full(H, np.nan), np.full(H, np.nan))
+        interval_status = {}
+        for level, lower, upper in ((0.80, lower_80, upper_80), (0.95, lower_95, upper_95)):
+            if level not in self.confidence_levels:
+                continue
+            lower, upper = np.asarray(lower, dtype=float), np.asarray(upper, dtype=float)
+            if lower.shape != (H,) or upper.shape != (H,):
+                raise ValueError(f"{self.winner_model_name} returned malformed {level:.0%} interval bounds.")
+            finite = np.isfinite(lower) & np.isfinite(upper)
+            if finite.any() and (not finite.all() or np.any(lower > upper)):
+                raise ValueError(f"{self.winner_model_name} returned invalid {level:.0%} interval bounds.")
+            interval_status[str(int(level * 100))] = "available" if finite.all() else "unsupported"
+        if "unsupported" in interval_status.values():
+            warning = f"{self.winner_model_name} does not provide calibrated prediction intervals; unsupported bounds are blank."
+            self.warnings.append(warning)
+            self._log_action("PREDICTION_INTERVALS", "unsupported", warning, self.winner_model_name)
+        if interval_status.get("80")==interval_status.get("95")=="available":
+            lower_95=np.minimum(lower_95,lower_80)
+            upper_95=np.maximum(upper_95,upper_80)
+        self.interval_evidence=getattr(final_model,"interval_evidence",[])
+        self.interval_status = interval_status
+        self.interval_method = {
+            "Seasonal Naive": "Empirical absolute seasonal errors with at least 20 spaced origins per lead, otherwise approximate normal residual bounds or unavailable. Serial dependence and preprocessing prevent coverage guarantees.",
+            "ETS (Exponential Smoothing)": "training residual standard deviation times square-root lead; approximate, uncalibrated",
+            "ARIMA / SARIMA": "statsmodels forecast confidence interval under fitted SARIMA assumptions",
+            "Prophet": "Prophet native predictive interval at requested level",
+            "Theta": "statsmodels Theta prediction interval under fitted model assumptions",
+            "LightGBM": "unsupported; no independent recursive forecast calibration",
+            "LSTM": "unsupported; no independent recursive forecast calibration",
+        }[self.winner_model_name]
 
         # Generate future dates
         last_dt = full_dates.iloc[-1]
@@ -705,13 +843,14 @@ class ForecastingPipeline:
         })
 
         self.future_forecast_df = forecast_df
+        self.final_model_obj = final_model
         self.winner_model_obj = final_model
 
         self._log_action(
             step_name="REFIT_AND_FORECAST",
             model_name=self.winner_model_name,
             action="forecast_generated",
-            description=f"Refit {self.winner_model_name} on all {len(full_series)} observations in {round(refit_time, 2)}s. Generated {H}-step future forecast with {', '.join(str(int(level * 100)) + '%' for level in self.confidence_levels)} prediction intervals."
+            description=f"Refit {self.winner_model_name} on all {len(full_series)} observations in {round(refit_time, 2)}s. Generated {H}-step future forecast. Interval availability: {interval_status}."
         )
 
         return forecast_df
@@ -749,6 +888,9 @@ class ForecastingPipeline:
             joblib.dump(self.winner_model_obj.model_artifact, model_artifact_path)
         else:
             joblib.dump(self.winner_model_obj, model_artifact_path)
+        holdout_artifact_path = os.path.join(self.models_dir, "holdout_model.joblib")
+        joblib.dump(self.holdout_model_obj.model_artifact if self.holdout_model_obj.model_artifact is not None else self.holdout_model_obj,
+                    holdout_artifact_path)
 
         # 4. Feature metadata for XAI Agent
         feature_meta_path = os.path.join(self.models_dir, "metadata.json")
@@ -758,7 +900,11 @@ class ForecastingPipeline:
         else:
             features_used = [self.target_column, self.date_column]
 
+        if self.external is not None:
+            self.external.iloc[:len(self.df)].to_csv(Path(self.output_dir)/"regressors.csv",index_label="timestamp",float_format="%.17g")
         xai_meta = {
+            "feature_contract":self.feature_contract,
+            "holdout_hyperparameters":self.holdout_model_obj.hyperparameters,
             "model_name": self.winner_model_name,
             "target_column": self.target_column,
             "date_column": self.date_column,
@@ -766,8 +912,18 @@ class ForecastingPipeline:
             "seasonal_period": self.seasonal_period,
             "features": features_used,
             "hyperparameters": self.winner_model_obj.hyperparameters if self.winner_model_obj else {},
+            "training_scope": "all_observations",
+            "holdout_model_artifact": holdout_artifact_path,
+            "interval_status": getattr(self, "interval_status", {}),
+            "interval_method": getattr(self, "interval_method", None),
             "created_at": time.time()
         }
+        with open(feature_meta_path, "w", encoding="utf-8") as f:
+            json.dump(xai_meta, f, indent=2)
+
+        xai_meta["specification_version"] = "model-1.0"
+        xai_meta["specification_fingerprint"] = hashlib.sha256(json.dumps({"model": self.winner_model_name, "seasonal_period": self.seasonal_period, "hyperparameters": xai_meta["hyperparameters"]}, sort_keys=True).encode()).hexdigest()
+
         with open(feature_meta_path, "w", encoding="utf-8") as f:
             json.dump(xai_meta, f, indent=2)
 
@@ -778,10 +934,11 @@ class ForecastingPipeline:
             clean_model_results.append(clean_entry)
 
         # 6. Evidence-based comparison and downstream handoff
-        valid = sorted((r for r in clean_model_results if r["status"] == "ok"), key=lambda r: r[self.ranking_metric])
+        valid = sorted((r for r in clean_model_results if r["status"] == "ok" and r.get(self.ranking_metric) is not None),
+                       key=lambda r: (r[self.ranking_metric], r["model_name"] != self.baseline_model_name, r["model_name"]))
         winner = valid[0]
         runner_up = valid[1] if len(valid) > 1 else None
-        baseline = next((r for r in valid if r["model_name"] == "Seasonal Naive"), None)
+        baseline = next((r for r in valid if r["model_name"] == self.baseline_model_name), None)
         def comparison(other):
             if not other or not other[self.ranking_metric] or not np.isfinite(other[self.ranking_metric]):
                 return None
@@ -803,6 +960,17 @@ class ForecastingPipeline:
             "requested_horizon": self.requested_horizon,
             "effective_horizon": self.horizon,
             "holdout_percent": self.holdout_percent,
+            "holdout_strategy": self.holdout_strategy,
+            "requested_holdout_count": self.requested_holdout_count(len(self.df)),
+            "effective_holdout_count": self.effective_holdout_count,
+            "effective_holdout_percent": round(self.effective_holdout_count / len(self.df) * 100, 4),
+            "seasonal_evidence": self.seasonal_evidence,
+            "metric_definitions": METRIC_DEFINITIONS,
+            "interval_status": getattr(self, "interval_status", {}),
+            "interval_method": getattr(self, "interval_method", None),
+            "external_features": {"status": "not_requested", "used_columns": [],
+                                  "ignored_columns": [col for col in self.df.columns if col not in (self.date_column, self.target_column)]},
+            "grouped_forecasting": {"status": "not_requested", "series_count": 1},
             "evaluation_preprocessing": self.evaluation_note,
             "preprocessing_contract": self.preprocessing_contract,
             "winner_evidence": winner_evidence,
@@ -831,6 +999,15 @@ class ForecastingPipeline:
             "horizon": self.horizon,
             "requested_horizon": self.requested_horizon,
             "holdout_percent": self.holdout_percent,
+            "holdout_strategy": self.holdout_strategy,
+            "requested_holdout_count": self.requested_holdout_count(len(self.df)),
+            "effective_holdout_percent": round(self.effective_holdout_count / len(self.df) * 100, 4),
+            "seasonal_evidence": self.seasonal_evidence,
+            "metric_definitions": METRIC_DEFINITIONS,
+            "interval_status": getattr(self, "interval_status", {}),
+            "interval_method": getattr(self, "interval_method", None),
+            "external_features": metadata["external_features"],
+            "grouped_forecasting": metadata["grouped_forecasting"],
             "confidence_levels": self.confidence_levels,
             "selected_models": self.selected_models,
             "ranking_metric": self.ranking_metric,
@@ -841,7 +1018,7 @@ class ForecastingPipeline:
             "preprocessing_contract": self.preprocessing_contract,
             "model_leaderboard": clean_model_results,
             "winner_evidence": winner_evidence,
-            "baseline_comparison": {"model": "Seasonal Naive", "score": baseline[self.ranking_metric] if baseline else None, "improvement_percent": comparison(baseline)},
+            "baseline_comparison": {"model": self.baseline_model_name, "score": baseline[self.ranking_metric] if baseline else None, "improvement_percent": comparison(baseline)},
             "eligibility_decisions": self.eligibility_results,
             "features_engineered": self.features_engineered if "LightGBM" in self.selected_models else [],
             "split_info": {
@@ -857,6 +1034,7 @@ class ForecastingPipeline:
                 "forecast_csv": forecast_csv_path,
                 "holdout_csv": holdout_csv_path,
                 "model_artifact": model_artifact_path,
+                "holdout_model_artifact": holdout_artifact_path,
                 "feature_metadata": feature_meta_path,
                 "forecast_metadata": metadata_path
             }
@@ -884,6 +1062,26 @@ class ForecastingPipeline:
                 return None
             return obj
 
+        self.train_df[[self.date_column,self.target_column]].to_csv(Path(self.models_dir)/"training.csv",index=False,float_format="%.17g")
+        report_data["lineage"]=dict(version=1,user_id=self.user_id,forecast_run_id=self.job_id,
+            dataset_id=self.preprocessing_contract.get("dataset_id"),dataset_sha256=self.preprocessing_contract.get("dataset_sha256"),
+            processing_run_id=self.preprocessing_contract.get("processing_run_id"),group=getattr(self,"group_identity",None),
+            target=self.target_column,frequency=self.frequency,origin=pd.Timestamp(self.df[self.date_column].iloc[-1]).isoformat(),
+            dates=self.future_forecast_df.date.tolist(),recipe=self.preprocessing_recipe,features=features_used,
+            specification=xai_meta["specification_fingerprint"],inputs=self.preprocessing_contract.get("artifact_hashes",{}),
+            models={name:sha(Path(self.models_dir)/name) for name in ("training.csv","metadata.json","model.joblib","holdout_model.joblib")},
+            outputs={name:sha(Path(self.output_dir)/name) for name in ("forecast.csv","holdout_predictions.csv")})
+        if self.external is not None:
+            report_data["lineage"]["outputs"]["regressors.csv"]=sha(Path(self.output_dir)/"regressors.csv")
+            used=[self.feature_contract["mapping"][c] for c in features_used if c in self.feature_contract["mapping"]]
+            report_data["external_features"]=metadata["external_features"]=dict(self.feature_contract,
+                status="used" if used else "winner_univariate",used_columns=used,
+                candidate_columns=[self.feature_contract["mapping"][c] for c in next((r.get("hyperparameters",{}).get("features_engineered",[]) for r in clean_model_results if r["model_name"]=="LightGBM"),[]) if c in self.feature_contract["mapping"]])
+        if self.group_options:
+            from segments import run_groups
+            self._set_progress("groups")
+            report_data["grouped_forecasting"]=metadata["grouped_forecasting"]=run_groups(self,self.group_options)
+        report_data["interval_evidence"]=self.interval_evidence
         report_data = sanitize_json_obj(report_data)
 
         report_json_path = os.path.join(self.output_dir, "report.json")
@@ -899,10 +1097,16 @@ class ForecastingPipeline:
         self._set_progress("validating")
         self.step1_load()
         self.step2_validate()
+        if self.feature_options and self.group_options:
+            raise ValueError("Run group and external feature analyses separately")
+        if self.feature_options:
+            from segments import attach_external
+            attach_external(self,self.feature_options)
+        self.step5_split()
         self._set_progress("eligibility")
+        self.detect_training_seasonality()
         self.step3_check_eligibility()
         self.step4_feature_engineering_info()
-        self.step5_split()
         self._set_progress("training")
         self.step6_train_and_evaluate()
         self._set_progress("evaluating")

@@ -98,6 +98,9 @@ def intervals(frame):
         coverage = 100 * float(np.mean(inside))
         result[str(level)] = {"status": "available", "count": len(actual), "expected_coverage": level,
                               "coverage": coverage, "average_width": float(np.mean(hi-lo)),
+                              "median_width": float(np.median(hi-lo)), "missing_intervals": int(len(frame)-len(rows)),
+                              "invalid_intervals": int((~valid).sum()),
+                              "below_lower": int((actual<lo).sum()), "above_upper": int((actual>hi).sum()),
                               "interval_score": float(np.mean(score)), "outside": int(np.sum(~inside)),
                               "warning": "undercoverage" if coverage < level - 10 else "overcoverage" if coverage > level + 10 else None}
     return result
@@ -122,7 +125,8 @@ def leakage(report, holdout, source_available, original=None):
         source["date"] = pd.to_datetime(source["date"], errors="coerce")
         comparison = stored.merge(source, on="date", how="left", suffixes=("_stored", "_original"))
         available = comparison["actual_original"].notna() & comparison["actual_stored"].notna()
-        if not available.all():
+        matching_missing = comparison["actual_original"].isna() & comparison["actual_stored"].isna()
+        if not (available | matching_missing).all():
             findings.append({"severity": "critical", "message": "Some stored holdout dates or targets do not match original observations."})
         magnitude = float(np.max(np.abs(comparison.loc[available, "actual_original"]))) if available.any() else 0
         tolerance = max(magnitude*1e-8, np.finfo(float).tiny)

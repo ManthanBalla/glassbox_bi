@@ -60,11 +60,12 @@ class IntelligenceScenarios(unittest.TestCase):
         self.assertGreater(report['time_health']['missing_periods'], 0)
         self.assertGreater(report['time_health']['duplicate_dates'], 0)
         self.assertNotIn('sparse', cleaned)
+        self.assertIn('sparse', pd.read_csv(os.path.join(output, 'business_data.csv')))
         self.assertIn('quantity_outlier', cleaned)
         self.assertGreater(report['comparison']['outliers']['flagged'], 0)
         self.assertEqual(float(cleaned['quantity'].max()), 900.0)
         self.assertTrue(evaluation['quantity'].isna().any())
-        self.assertEqual(report['comparison']['missing_values']['after'], 0)
+        self.assertGreater(report['comparison']['missing_values']['after'], 0)
         self.assertIsInstance(report['audit_log'], list)
 
     def test_invalid_dates_small_and_constant(self):
@@ -87,13 +88,14 @@ class IntelligenceScenarios(unittest.TestCase):
         config = {'date_column': 'date', 'target_column': 'quantity', 'frequency': 'D', 'imputation_strategy': 'forward_fill'}
         result, report, _ = self.run_case(frame, config=config)
         cleaned = pd.read_csv(result['cleaned_csv_path'])
-        self.assertEqual(cleaned['quantity'].iloc[1], 10)
+        self.assertTrue(pd.isna(cleaned['quantity'].iloc[1]))
         self.assertEqual(report['transformation_recipe']['imputation_strategy'], 'forward_fill')
 
     def test_id_column_is_not_high_confidence_target(self):
         frame = pd.DataFrame({'transaction_date': pd.date_range('2024-01-01', periods=60).astype(str), 'customer_id': np.arange(1, 61)})
         roles = detect_roles(frame)
-        self.assertLess(roles['target_candidates'][0]['confidence'], 35)
+        self.assertEqual(roles['target_candidates'], [])
+        self.assertEqual(next(item['role'] for item in roles['columns'] if item['column'] == 'customer_id'), 'primary_identifier')
 
     def test_fixed_monthly_frequency_aggregates_daily_rows(self):
         frame = pd.DataFrame({'date': pd.date_range('2024-01-02', periods=60), 'quantity': [2] * 60})

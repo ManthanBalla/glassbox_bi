@@ -10,16 +10,9 @@ const virtualPython = process.platform === 'win32'
   : path.join(root, '.venv', 'bin', 'python');
 const python = process.env.PYTHON_BIN || (fs.existsSync(virtualPython) ? virtualPython : 'python');
 const steps = [
-  [python, ['agents/preprocessing/test_pipeline.py']],
-  [python, ['agents/preprocessing/test_intelligence.py']],
-  [python, ['agents/forecasting/test_pipeline.py']],
-  [python, ['agents/forecasting/test_refinement.py']],
-  [python, ['agents/forecasting/test_lstm.py']],
-  [python, ['agents/evaluation/test_evaluation.py']],
-  [python, ['agents/evaluation/test_generalization.py']],
-  [python, ['-m', 'unittest', 'discover', '-s', 'agents/xai', '-p', 'test_*.py']],
-  [python, ['-m', 'unittest', 'discover', '-s', 'agents/business_intelligence', '-p', 'test_*.py']],
-  [process.execPath, ['--test', 'server/scripts/test-sqlite-adapter.js', 'server/scripts/test-evaluation-gateway.js', 'server/scripts/test-xai-gateway.js', 'server/scripts/test-bi-gateway.js']],
+  ...['preprocessing','forecasting','evaluation','xai','business_intelligence'].map(agent =>
+    [python, ['-X','utf8','-m','unittest','discover','-s','agents/'+agent,'-q']]),
+  [process.execPath, ['--test','server/scripts/test-execution.js', 'server/scripts/test-sqlite-adapter.js', 'server/scripts/test-evaluation-gateway.js', 'server/scripts/test-xai-gateway.js', 'server/scripts/test-bi-gateway.js']],
   [process.execPath, ['server/scripts/test-sqlite-workflow.js']]
 ];
 if ((process.env.DB_TYPE || '').toLowerCase() === 'postgres') {

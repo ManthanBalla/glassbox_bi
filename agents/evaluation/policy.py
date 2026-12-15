@@ -13,7 +13,9 @@ DEFAULT = {
 
 def resolve(config):
     raw = config.get("policy") or {}
-    policy = {**DEFAULT, **raw}
+    risk = raw.get("risk_tolerance", "balanced")
+    profiles = {"conservative": {"minimum_evidence": 80.0}, "balanced": {}, "flexible": {"minimum_evidence": 50.0}}
+    policy = {**DEFAULT, **profiles.get(risk, {}), **raw}
     if "minimum_evidence" in config and "minimum_evidence" not in raw:
         policy["minimum_evidence"] = config["minimum_evidence"]
     for key in DEFAULT:

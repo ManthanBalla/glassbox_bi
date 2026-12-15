@@ -1,3 +1,4 @@
+const {agentFetch}=require('../middleware/execution');
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
@@ -30,9 +31,12 @@ async function ownedJob(id, user) {
 }
 function sourcePayload(job, user, outputId = null) {
   const source = job.source === 'processed' ? 'processed' : 'uploads';
-  const record = source === 'processed' ? job.processed_path : job.storage_path;
-  if (!record) throw new Error('Selected dataset file is missing');
-  return { dataset_path: managedFile(record, source), source,
+  const processedPath = source === 'processed' && job.processed_path ? managedFile(job.processed_path, 'processed') : null;
+  const businessPath = processedPath ? path.join(path.dirname(processedPath), 'business_data.csv') : null;
+  const record = source === 'processed' ? (businessPath && fs.existsSync(businessPath) ? businessPath : null) : job.storage_path;
+  if (!record) throw Object.assign(new Error('Detailed data missing. Select the original upload or reprocess it.'), { status: 422 });
+  const evidence = outputId ? null : readJson(path.join(ROOT, 'bi', String(user), job.id, 'evidence_registry.json'));
+  return { user_id: Number(user), evidence_hashes: evidence?.source_runs?.evidence_sha256 || {}, dataset_path: managedFile(record, source), source,
     dataset_id: Number(job.dataset_id), processed_dataset_id: job.processed_dataset_id || null,
     forecast_run_id: job.forecast_job_id || null, evaluation_run_id: job.evaluation_job_id || null,
     xai_run_id: job.xai_job_id || null,
@@ -43,7 +47,7 @@ function sourcePayload(job, user, outputId = null) {
     expected_sha256: job.dataset_sha256 || null, mode: job.mode };
 }
 async function callService(endpoint, payload, timeout = 30000) {
-  const response = await fetch(`${SERVICE}/${endpoint}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+  const response = await agentFetch(`${SERVICE}/${endpoint}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
     signal: AbortSignal.timeout(timeout), body: JSON.stringify(payload) });
   const body = await response.json().catch(() => ({}));
   if (!response.ok || !body.success) {
@@ -60,7 +64,7 @@ async function event(job, user, type, request, result) {
 }
 
 router.get('/health', authenticateToken, async (_req, res) => {
-  try { const response = await fetch(`${SERVICE}/health`, { signal: AbortSignal.timeout(3000) });
+  try { const response = await agentFetch(`${SERVICE}/health`, { signal: AbortSignal.timeout(3000) });
     if (!response.ok) throw Error('unavailable');
     return res.json({ success: true, service: await response.json() });
   } catch (_) { return res.status(503).json({ success: false, message: 'BI service is unavailable.' }); }
@@ -87,11 +91,12 @@ router.get('/options/:datasetId', authenticateToken, async (req, res) => {
       ORDER BY fj.finished_at DESC`, [dataset.id, req.user.id]);
     const evaluations = await db.query(`SELECT ej.id, ej.forecast_job_id, ej.processed_dataset_id, ej.decision, ej.reliability_score
       FROM evaluation_jobs ej JOIN processed_datasets pd ON pd.id = ej.processed_dataset_id
-      WHERE pd.source_dataset_id = $1 AND ej.user_id = $2 AND pd.user_id = $2 AND ej.status = 'completed'`, [dataset.id, req.user.id]);
+      WHERE pd.source_dataset_id = $1 AND ej.user_id = $2 AND pd.user_id = $2 AND ej.status = 'completed' ORDER BY ej.created_at DESC`, [dataset.id, req.user.id]);
     const xai = await db.query(`SELECT xj.id, xj.forecast_job_id, xj.evaluation_job_id, xj.processed_dataset_id
       FROM xai_jobs xj JOIN processed_datasets pd ON pd.id = xj.processed_dataset_id
-      WHERE pd.source_dataset_id = $1 AND xj.user_id = $2 AND pd.user_id = $2 AND xj.status = 'completed'`, [dataset.id, req.user.id]);
-    return res.json({ success: true, dataset: { id: dataset.id, file_name: dataset.file_name },
+      WHERE pd.source_dataset_id = $1 AND xj.user_id = $2 AND pd.user_id = $2 AND xj.status = 'completed' ORDER BY xj.created_at DESC`, [dataset.id, req.user.id]);
+    const bi=await db.query("SELECT id,status FROM bi_jobs WHERE dataset_id = $1 AND user_id = $2 ORDER BY created_at DESC LIMIT 10",[dataset.id,req.user.id]);
+    return res.json({ success: true, bi:bi.rows,dataset: { id: dataset.id, file_name: dataset.file_name },
       processed: processed.rows, forecasts: forecasts.rows, evaluations: evaluations.rows, xai: xai.rows });
   } catch (err) { console.error(err); return res.status(500).json({ success: false, message: 'Could not load dataset options.' }); }
 });
@@ -134,7 +139,10 @@ router.post('/run', authenticateToken, async (req, res) => {
       if (!xai || (evaluationRunId && xai.evaluation_job_id !== evaluationRunId))
         return res.status(422).json({ success: false, message: 'XAI run does not match this forecast and evaluation.' });
     }
-    const record = source === 'processed' ? processed.file_path : dataset.storage_path;
+    const forecastPath = source === 'processed' ? path.resolve(__dirname, '..', '..', processed.file_path) : null;
+    const businessPath = forecastPath ? path.join(path.dirname(forecastPath), 'business_data.csv') : null;
+    if (source === 'processed' && !fs.existsSync(businessPath)) return res.status(422).json({success:false,message:'Detailed business data is missing. Select original data or reprocess this upload.'});
+    const record = source === 'processed' ? businessPath : dataset.storage_path;
     const file = managedFile(record, source === 'processed' ? 'processed' : 'uploads');
     if (!fs.existsSync(file)) return res.status(422).json({ success: false, message: 'Dataset file is missing.' });
     const id = crypto.randomUUID();
@@ -142,7 +150,7 @@ router.post('/run', authenticateToken, async (req, res) => {
       evaluation_job_id, xai_job_id, source, mode, status, config_json, methodology_version, started_at)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued',$10,$11,CURRENT_TIMESTAMP)`,
       [id, req.user.id, dataset.id, processed?.id || null, forecast?.id || null, evaluation?.id || null,
-       xai?.id || null, source, mode, JSON.stringify({ source, mode }), 'bi-1.0']);
+       xai?.id || null, source, mode, JSON.stringify({ source, mode }), 'bi-2.0']);
     const job = { id, dataset_id: dataset.id, processed_dataset_id: processed?.id || null,
       forecast_job_id: forecast?.id || null, evaluation_job_id: evaluation?.id || null, xai_job_id: xai?.id || null,
       source, mode, storage_path: dataset.storage_path, processed_path: processed?.file_path || null };
@@ -195,8 +203,10 @@ router.get('/jobs/:id/download', authenticateToken, async (req, res) => {
 });
 
 const operations = {
+  export: {fields:['plan','format']},
+  explore: { fields: ['plan'] },
   column: { fields: ['column'] }, relationship: { fields: ['left', 'right'] },
-  question: { fields: ['question'] }, scenario: { fields: ['column', 'change_percent'] },
+  question: { fields: ['question','conversation_id'] }, scenario: { fields: ['column', 'change_percent'] },
   kpi: { fields: ['expression'] }, decision: { fields: ['criteria', 'alternatives'] },
   optimize: { fields: ['variables', 'objective', 'constraints', 'maximize'] },
   ahp: { fields: ['names', 'comparisons'] },
@@ -206,23 +216,32 @@ const operations = {
 router.post('/jobs/:id/:operation', authenticateToken, async (req, res) => {
   try {
     const operation = req.params.operation;
-    if (!validUuid(req.params.id) || !operations[operation]) return res.status(400).json({ success: false, message: 'Invalid BI operation.' });
+    if (!validUuid(req.params.id) ||  !Object.hasOwn(operations,operation)) return res.status(400).json({ success: false, message: 'Invalid BI operation.' });
     const job = await ownedJob(req.params.id, req.user.id);
     if (!job || job.status !== 'completed') return res.status(404).json({ success: false, message: 'Completed BI run not found.' });
     const values = Object.fromEntries(operations[operation].fields.filter(key => req.body?.[key] !== undefined).map(key => [key, req.body[key]]));
     if (JSON.stringify(values).length > 20000) return res.status(413).json({ success: false, message: 'Analytical request is too large.' });
     let context = {};
     if (operation === 'question') {
-      const history = await db.query(`SELECT result_json FROM bi_events WHERE job_id = $1 AND user_id = $2 AND event_type = 'question'
-        ORDER BY created_at DESC LIMIT 1`, [job.id, req.user.id]);
+      if (values.conversation_id && !validUuid(values.conversation_id)) return res.status(400).json({success:false,message:'Invalid conversation identifier.'});
+      const history = await db.query(`SELECT result_json,request_json FROM bi_events WHERE job_id = $1 AND user_id = $2 AND event_type = 'question'
+        ORDER BY created_at DESC LIMIT 40`, [job.id, req.user.id]);
+      history.rows=history.rows.filter(row=>{
+        const input=typeof row.request_json==='string'?JSON.parse(row.request_json):row.request_json;
+        return (input?.conversation_id||null)===(values.conversation_id||null);
+      });
       if (history.rows.length) {
         const previous = typeof history.rows[0].result_json === 'string' ? JSON.parse(history.rows[0].result_json) : history.rows[0].result_json;
         context = previous?.context || {};
       }
     }
     const payload = ['decision', 'optimize', 'ahp', 'topsis', 'simulate'].includes(operation) ? values : { ...sourcePayload(job, req.user.id), ...values, context };
+    if (['explore','column','relationship','scenario','kpi'].includes(operation)) {
+      Object.assign(payload, {forecast_dir:null,evaluation_dir:null,xai_dir:null});
+    }
     const result = await callService(operation, payload, 30000);
-    await event(job, req.user.id, operation, values, result);
+    await event(job, req.user.id, operation, values, operation==='export' ?
+      {format:result.format,sha256:result.sha256,records:result.records} : result);
     return res.json({ success: true, result });
   } catch (err) { console.error(err); return res.status(err.status || 500).json({ success: false, message: err.status ? err.message : 'BI operation failed.' }); }
 });
@@ -231,7 +250,7 @@ router.get('/jobs/:id/events', authenticateToken, async (req, res) => {
     const job = await ownedJob(req.params.id, req.user.id);
     if (!job) return res.status(404).json({ success: false, message: 'BI run not found.' });
     const found = await db.query(`SELECT id, event_type, request_json, result_json, created_at FROM bi_events
-      WHERE job_id = $1 AND user_id = $2 ORDER BY created_at ASC`, [job.id, req.user.id]);
+      WHERE job_id = $1 AND user_id = $2 ORDER BY created_at DESC LIMIT 40`, [job.id, req.user.id]);
     return res.json({ success: true, events: found.rows });
   } catch (err) { console.error(err); return res.status(500).json({ success: false, message: 'Could not load BI events.' }); }
 });

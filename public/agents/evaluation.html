@@ -6,7 +6,8 @@
   <link rel="stylesheet" href="/css/variables.css"><link rel="stylesheet" href="/css/global.css">
   <link rel="stylesheet" href="/css/dashboard.css"><link rel="stylesheet" href="/css/forecasting.css">
   <link rel="stylesheet" href="/css/evaluation.css">
-  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="/vendor/chart.js"></script>
+<link rel="stylesheet" href="/css/workspace.css">
 </head>
 <body class="dashboard-body">
 <header class="navbar"><div class="navbar-container"><div class="navbar-left">
@@ -23,7 +24,7 @@
     <div class="eval-actions"><button id="run-button" class="btn btn-primary" type="button" disabled>Run evaluation</button><span id="job-status" role="status" aria-live="polite"></span></div>
   </section>
   <section class="eval-panel" aria-labelledby="history-title"><div class="section-heading"><div><p class="eyebrow">SAVED WORK</p><h2 id="history-title">Previous evaluations</h2></div></div><div id="history-list" class="eval-history">Loading…</div></section>
-  <div id="results" hidden>
+  <div id="results" hidden><section class="eval-panel"><h2>Business requirements</h2><div id="requirements-evidence"></div><details><summary>Decision threshold simulator</summary><p>Uses saved evidence without modifying the original run.</p><label>Maximum fold variation<input id="simulate-variation" type="number" min="0" step="0.05" value="0.5"></label><button type="button" id="simulate-button">Simulate</button><p id="simulation-result" role="status"></p></details></section>
     <section class="eval-panel"><div class="section-heading"><div><p class="eyebrow">02 / OVERVIEW</p><h2>Forecast quality at a glance</h2></div><a id="download-link" class="btn-secondary-agent" href="#">Download JSON report</a></div><div id="overview-grid" class="eval-card-grid"></div><p class="eval-note">Reliability is an engineering quality index, not the probability that a forecast is correct.</p></section>
     <section class="eval-panel"><p class="eyebrow">03 / ACCURACY</p><h2>Actual versus predicted</h2><div class="eval-chart"><canvas id="accuracy-chart" aria-label="Actual and predicted holdout values"></canvas></div><div class="eval-table-wrap"><table><thead><tr><th>Metric</th><th>Selected</th><th>Baseline</th><th>Meaning and limitation</th></tr></thead><tbody id="metrics-body"></tbody></table></div><div id="baseline-summary" class="eval-note"></div><h3>Forecast model leaderboard</h3><div class="eval-table-wrap"><table><thead><tr><th>Model</th><th>Status</th><th>RMSE</th><th>MAE</th><th>Rank</th></tr></thead><tbody id="leaderboard-body"></tbody></table></div></section>
     <section class="eval-panel"><p class="eyebrow">04 / CHRONOLOGICAL VALIDATION</p><h2>Cross-validation and stability</h2><div id="cv-summary" class="eval-note"></div><div class="eval-chart"><canvas id="fold-chart" aria-label="Error across validation folds"></canvas></div><div class="eval-table-wrap"><table><thead><tr><th>Fold</th><th>Train window</th><th>Validation window</th><th>Model RMSE</th><th>Baseline RMSE</th></tr></thead><tbody id="folds-body"></tbody></table></div></section>
@@ -35,4 +36,5 @@
   </div>
 </main>
 <script src="/js/api.js"></script><script src="/js/evaluation.js"></script>
+<script src="/js/workspace.js"></script>
 </body></html>

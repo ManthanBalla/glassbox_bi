@@ -1,3 +1,4 @@
+const {agentFetch}=require('../middleware/execution');
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
@@ -71,7 +72,7 @@ function settings(raw) {
 
 router.get('/health', authenticateToken, async (_req, res) => {
   try {
-    const response = await fetch(`${SERVICE}/health`, { signal: AbortSignal.timeout(3000) });
+    const response = await agentFetch(`${SERVICE}/health`, { signal: AbortSignal.timeout(3000) });
     if (!response.ok) throw new Error('unavailable');
     return res.json({ success: true, service: await response.json() });
   } catch (_) { return res.status(503).json({ success: false, message: 'Evaluation service is unavailable.' }); }
@@ -129,14 +130,14 @@ router.post('/run', authenticateToken, async (req, res) => {
       selected_model, status, config_json, methodology_version, artifact_dir, started_at)
       VALUES ($1, $2, $3, $4, $5, 'queued', $6, $7, $8, CURRENT_TIMESTAMP)`,
       [id, req.user.id, forecast.processed_dataset_id, forecast.id, forecast.winner_model,
-       JSON.stringify(config), 'evaluation-2.0', outputDir]);
+       JSON.stringify(config), 'evaluation-3.0', outputDir]);
     setImmediate(async () => {
       try {
         await db.query("UPDATE evaluation_jobs SET status = 'running' WHERE id = $1", [id]);
         const datasetPath = localFile(forecast.file_path);
         const sourcePath = path.join(path.dirname(datasetPath), 'evaluation_source.csv');
         const preprocessingReport = readJson(path.join(path.dirname(datasetPath), 'report.json'));
-        const response = await fetch(`${SERVICE}/evaluate`, { method: 'POST',
+        const response = await agentFetch(`${SERVICE}/evaluate`, { method: 'POST',
           headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(600000),
           body: JSON.stringify({ forecast_dir: directory, output_dir: outputDir,
             forecast_run_id: forecast.id, dataset_id: forecast.processed_dataset_id,

@@ -97,6 +97,8 @@ def profile(data, date_column, target_column, frequency, include_stationarity=Tr
 def validation_plan(data_length, forecast_horizon, model_minimum, detected_period, config, expensive=False):
     minimum = max(int(model_minimum), 2*int(detected_period) if detected_period > 1 else 0)
     available = data_length-minimum
+    if forecast_horizon is not None and int(forecast_horizon)<1:
+        return {"status":"unavailable","reason":"Forecast horizon must be positive"}
     if available < 2:
         return {"status": "unavailable", "reason": f"Need at least {minimum + 2} training observations for two validation folds"}
     requested_horizon = config.get("validation_horizon")
@@ -104,15 +106,20 @@ def validation_plan(data_length, forecast_horizon, model_minimum, detected_perio
         horizon = min(max(1, int(forecast_horizon or 1)), max(1, available//2))
     else:
         horizon = int(requested_horizon)
+        if horizon<1: return {"status":"unavailable","reason":"Validation horizon must be positive"}
     possible = available//horizon
     if possible < 2:
         return {"status": "unavailable", "reason": "Requested validation horizon leaves fewer than two chronological folds"}
     requested_folds = config.get("folds")
     resource_limit = int(config.get("max_model_fits") or (2 if expensive else 4))
+    if requested_folds is not None and (int(requested_folds) > possible or int(requested_folds) > resource_limit):
+        return {"status": "unavailable", "reason": "Manual fold request exceeds feasible history or fit budget", "maximum_feasible_folds": min(possible, resource_limit), "requested_folds": requested_folds}
     count = min(possible, resource_limit, int(requested_folds) if requested_folds is not None else possible)
     if count < 2:
         return {"status": "unavailable", "reason": "Configured model fit budget permits fewer than two folds"}
     return {"status": "available", "horizon": horizon, "folds": count, "minimum_train": minimum,
             "requested_forecast_horizon": int(forecast_horizon or horizon),
             "horizon_reduced": requested_horizon is None and horizon < int(forecast_horizon or horizon),
+            "training_history":data_length,"minimum_for_two_full_folds":minimum+2*int(forecast_horizon or horizon),
+            "full_horizon_reason":f"After {minimum} training dates, {available} dates remain for nonoverlapping validation.",
             "model_fit_budget": resource_limit}

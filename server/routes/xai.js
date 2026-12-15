@@ -1,3 +1,4 @@
+const {agentFetch}=require('../middleware/execution');
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
@@ -51,7 +52,7 @@ function artifactsReady(locations) {
 
 router.get('/health', authenticateToken, async (_req, res) => {
   try {
-    const reply = await fetch(`${SERVICE}/health`, { signal: AbortSignal.timeout(3000) });
+    const reply = await agentFetch(`${SERVICE}/health`, { signal: AbortSignal.timeout(3000) });
     if (!reply.ok) throw new Error('unavailable');
     return res.json({ success: true, service: await reply.json() });
   } catch (_) { return res.status(503).json({ success: false, message: 'XAI service is unavailable.' }); }
@@ -116,11 +117,11 @@ router.post('/run', authenticateToken, async (req, res) => {
     await db.query(`INSERT INTO xai_jobs (id, user_id, processed_dataset_id, forecast_job_id, evaluation_job_id,
       status, config_json, methodology_version, artifact_dir, started_at)
       VALUES ($1, $2, $3, $4, $5, 'queued', $6, $7, $8, CURRENT_TIMESTAMP)`,
-      [id, req.user.id, forecast.processed_dataset_id, forecast.id, evaluationRunId, JSON.stringify({ mode }), 'xai-1.0', output]);
+      [id, req.user.id, forecast.processed_dataset_id, forecast.id, evaluationRunId, JSON.stringify({ mode }), 'xai-2.0', output]);
     setImmediate(async () => {
       try {
         await db.query("UPDATE xai_jobs SET status = 'running' WHERE id = $1", [id]);
-        const reply = await fetch(`${SERVICE}/explain`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        const reply = await agentFetch(`${SERVICE}/explain`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
           signal: AbortSignal.timeout(120000), body: JSON.stringify({ ...locations, output_dir: output,
             dataset_id: forecast.processed_dataset_id, processing_job_id: forecast.processing_job_id,
             forecast_run_id: forecast.id, evaluation_run_id: evaluationRunId, mode }) });
@@ -177,7 +178,7 @@ router.post('/jobs/:id/experiment', authenticateToken, async (req, res) => {
       return res.status(400).json({ success: false, message: 'Supply a horizon step and exactly one finite scenario value.' });
     const reportPath = path.join(ROOT, 'xai', String(req.user.id), job.id, 'xai_report.json');
     if (!fs.existsSync(reportPath)) return res.status(404).json({ success: false, message: 'Explanation report missing.' });
-    const reply = await fetch(`${SERVICE}/experiment`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    const reply = await agentFetch(`${SERVICE}/experiment`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(10000), body: JSON.stringify({ report_path: reportPath, horizon_step: step,
         observation_delta: delta, desired_forecast: desired }) });
     const body = await reply.json().catch(() => ({}));

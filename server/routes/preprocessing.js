@@ -1,3 +1,4 @@
+const {agentFetch}=require('../middleware/execution');
 const express = require('express');
 const path = require('path');
 const fs = require('fs');
@@ -33,7 +34,7 @@ const runJobLimiter = rateLimit({
 async function callAgentService(endpoint, body) {
   const url = `${AGENT_URL}${endpoint}`;
   try {
-    const response = await fetch(url, {
+    const response = await agentFetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body)
@@ -126,7 +127,9 @@ router.post('/profile', authenticateToken, async (req, res) => {
       suggested_target_column: profileRes.suggested_target_column,
       standardized_columns: profileRes.standardized_columns,
       numeric_columns: profileRes.numeric_columns,
-      recommended_config: profileRes.recommended_config
+      recommended_config: profileRes.recommended_config,
+      role_analysis: profileRes.role_analysis,
+      chart_specs: profileRes.chart_specs
     });
   } catch (err) {
     console.error('[Preprocessing Profile Error]', err);
@@ -153,23 +156,26 @@ router.post('/run', authenticateToken, runJobLimiter, async (req, res) => {
     }
 
     // Validate config values
-    const safeConfig = config || {};
-    const validOutlierMethods = ['iqr', 'zscore'];
+    const safeConfig = { ...(config || {}), user_id:req.user.id, dataset_id: Number(datasetId) };
+    const validOutlierMethods = ['iqr', 'zscore', 'modified_zscore', 'mad'];
     const validOutlierActions = ['cap', 'flag', 'none'];
-    const validAggMethods = ['sum', 'mean', 'max', 'min', 'first'];
+    const validAggMethods = ['sum', 'mean', 'median', 'max', 'min', 'first', 'last', 'weighted_mean'];
 
     if (safeConfig.outlier_method && !validOutlierMethods.includes(safeConfig.outlier_method.toLowerCase())) {
-      safeConfig.outlier_method = 'iqr';
+      return res.status(400).json({ success: false, message: 'Unsupported outlier method.' });
     }
     if (safeConfig.outlier_action && !validOutlierActions.includes(safeConfig.outlier_action.toLowerCase())) {
-      safeConfig.outlier_action = 'flag';
+      return res.status(400).json({ success: false, message: 'Unsupported outlier action.' });
     }
     if (safeConfig.duplicate_aggregation && !validAggMethods.includes(safeConfig.duplicate_aggregation.toLowerCase())) {
-      safeConfig.duplicate_aggregation = 'sum';
+      return res.status(400).json({ success: false, message: 'Unsupported target aggregation.' });
     }
-    if (!['linear', 'forward_fill'].includes(safeConfig.imputation_strategy)) safeConfig.imputation_strategy = 'linear';
+    if (safeConfig.imputation_strategy && !['linear', 'forward_fill'].includes(safeConfig.imputation_strategy)) return res.status(400).json({ success: false, message: 'Unsupported imputation strategy.' });
     const missingThreshold = parseFloat(safeConfig.missing_threshold);
-    safeConfig.missing_threshold = (!isNaN(missingThreshold) && missingThreshold > 0 && missingThreshold <= 100) ? missingThreshold : 60.0;
+    if (safeConfig.missing_threshold !== undefined && (isNaN(missingThreshold) || missingThreshold <= 0 || missingThreshold > 100)) {
+      return res.status(400).json({ success: false, message: 'Missing threshold must be between 0 and 100.' });
+    }
+    safeConfig.missing_threshold = safeConfig.missing_threshold === undefined ? 60.0 : missingThreshold;
 
     const jobId = crypto.randomUUID();
     const outputDir = path.join(PROCESSED_ROOT, `user_${req.user.id}`, jobId);
@@ -458,6 +464,22 @@ router.get('/jobs/:jobId/download', authenticateToken, async (req, res) => {
   } catch (err) {
     console.error('[Download Cleaned Dataset Error]', err);
     return res.status(500).json({ success: false, message: 'Failed to download file.' });
+  }
+});
+
+router.get('/jobs/:jobId/business/download', authenticateToken, async (req, res) => {
+  try {
+    const found = await db.query('SELECT file_path FROM processed_datasets WHERE job_id = $1 AND user_id = $2', [req.params.jobId, req.user.id]);
+    if (!found.rows.length) return res.status(404).json({ success: false, message: 'Processed dataset not found.' });
+    const forecastPath = path.resolve(__dirname, '..', '..', found.rows[0].file_path);
+    const businessPath = path.join(path.dirname(forecastPath), 'business_data.csv');
+    if (!businessPath.startsWith(PROCESSED_ROOT + path.sep) || !fs.existsSync(businessPath)) {
+      return res.status(404).json({ success: false, message: 'Business data artifact is unavailable for this run.' });
+    }
+    return res.download(businessPath, `business_data_${req.params.jobId}.csv`);
+  } catch (err) {
+    console.error('[Download Business Dataset Error]', err);
+    return res.status(500).json({ success: false, message: 'Could not download business data.' });
   }
 });
 

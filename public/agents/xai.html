@@ -6,6 +6,7 @@
   <link rel="stylesheet" href="/css/variables.css"><link rel="stylesheet" href="/css/global.css">
   <link rel="stylesheet" href="/css/dashboard.css"><link rel="stylesheet" href="/css/forecasting.css">
   <link rel="stylesheet" href="/css/evaluation.css"><link rel="stylesheet" href="/css/xai.css">
+<link rel="stylesheet" href="/css/workspace.css">
 </head>
 <body class="dashboard-body">
 <header class="navbar"><div class="navbar-container"><div class="navbar-left">
@@ -22,7 +23,7 @@
     <div class="eval-actions"><button id="run-button" class="btn btn-primary" type="button" disabled>Explain forecast</button><span id="job-status" role="status" aria-live="polite"></span></div>
   </section>
   <section class="eval-panel"><p class="eyebrow">SAVED WORK</p><h2>Explanation history</h2><div id="history-list" class="eval-history">Loading</div></section>
-  <div id="results" hidden>
+  <div id="results" hidden><section class="eval-panel"><h2>Local prediction explorer</h2><label>Forecast timestamp<select id="local-prediction"></select></label><div id="local-evidence"></div><div class="xai-chart"><canvas id="components-chart" aria-label="Verified forecast components in target units"></canvas></div></section>
     <section class="eval-panel"><div class="section-heading"><div><p class="eyebrow">02 / OVERVIEW</p><h2>What the evidence shows</h2></div><a id="download-link" class="btn-secondary-agent" href="#">Download JSON report</a></div><div id="overview" class="xai-grid"></div><p class="eval-note">Forecast reliability and explanation quality are separate assessments.</p></section>
     <section class="eval-panel"><p class="eyebrow">03 / MODEL SELECTION</p><h2>Why this model was chosen</h2><p id="selection"></p><div class="eval-table-wrap"><table><thead><tr><th>Model</th><th>Status</th><th>RMSE</th><th>Rank</th><th>Reason</th></tr></thead><tbody id="leaderboard"></tbody></table></div></section>
     <section class="eval-panel"><p class="eyebrow">04 / MODEL</p><h2>Forecast construction</h2><p id="construction"></p><div id="parameters"></div><div id="references"></div></section>
@@ -35,5 +36,6 @@
     </section>
   </div>
 </main>
-<script src="/js/api.js"></script><script src="/js/xai.js"></script>
+<script src="/vendor/chart.js"></script><script src="/js/api.js"></script><script src="/js/xai.js"></script>
+<script src="/js/workspace.js"></script>
 </body></html>

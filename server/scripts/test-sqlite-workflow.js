@@ -45,9 +45,13 @@ async function request(base, endpoint, options = {}) {
   return { status: response.status, body, headers: response.headers };
 }
 async function poll(base, endpoint, headers, seconds = 100) {
+  const pollStart=Date.now();
   for (let i = 0; i < seconds; i++) {
     const { body } = await request(base, endpoint, { headers });
-    if (body.job.status === 'completed') return body.job;
+    if (body.job.status === 'completed') {
+      console.log(endpoint.split('/')[3],'poll interval including sleeps ms',Date.now()-pollStart);
+      return body.job;
+    }
     if (body.job.status === 'failed') throw new Error(`${endpoint}: ${body.job.error_message}`);
     await delay(1000);
   }
@@ -64,7 +68,7 @@ async function main() {
     FORECASTING_AGENT_URL: `http://127.0.0.1:${forecastingPort}`,
     EVALUATION_AGENT_URL: `http://127.0.0.1:${evaluationPort}`,
     XAI_AGENT_URL: `http://127.0.0.1:${xaiPort}`, BI_AGENT_URL: `http://127.0.0.1:${biPort}`, PYTHON_BIN: python };
-  runner = spawn(process.execPath, ['server/scripts/startAll.js'], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  runner = spawn(process.execPath, ['server/scripts/startAll.js'], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true });
   for (const stream of [runner.stdout, runner.stderr]) stream.on('data', chunk => { output.push(chunk.toString()); if (output.length > 250) output.shift(); });
   await Promise.all([waitFor(`${base}/api/health`), waitFor(`${env.AGENT_SERVICE_URL}/health`),
     waitFor(`${env.FORECASTING_AGENT_URL}/health`), waitFor(`${env.EVALUATION_AGENT_URL}/health`),
@@ -87,7 +91,12 @@ async function main() {
 
   const file = fs.readFileSync(path.join(root, 'samples', 'monthly_sales_trend_seasonal.csv'));
   const form = new FormData();
-  form.append('dataset', new Blob([file], { type: 'text/csv' }), 'monthly_sales_trend_seasonal.csv');
+  const [columns,...rows]=file.toString().trim().split(/\r?\n/);
+  const grouped=[columns+',region',...rows.flatMap(line=>{
+    const [date,sales,spend]=line.split(',');
+    return [line+',North',[date,Number(sales)*2,spend,'South'].join(',')];
+  })].join('\n');
+  form.append('dataset', new Blob([grouped], { type: 'text/csv' }), 'monthly_sales_trend_seasonal.csv');
   const upload = await request(base, '/api/datasets/upload', { method: 'POST', headers: { ...auth, 'X-CSRF-Token': csrfToken }, body: form });
   created.upload = upload.body.dataset.storage_path;
   const datasetId = upload.body.dataset.id;
@@ -104,7 +113,7 @@ async function main() {
   console.log('PASS: preprocess and persist dataset');
 
   const forecast = await request(base, '/api/agents/forecasting/run', { method: 'POST', headers: authPost,
-    body: JSON.stringify({ processedDatasetId: dataset.id, config: { horizon: 3, models: ['Seasonal Naive'],
+    body: JSON.stringify({ processedDatasetId: dataset.id, config: { horizon: 3, models: ['Seasonal Naive'], groups:{dimensions:['region'],budget:2},
       metric: 'rmse', holdoutPercent: .20 } }) });
   created.forecast = forecast.body.jobId;
   await poll(base, `/api/agents/forecasting/jobs/${created.forecast}`, auth);
@@ -120,11 +129,16 @@ async function main() {
   await poll(base, `/api/agents/evaluation/jobs/${created.evaluation}`, auth);
   const report = await request(base, `/api/agents/evaluation/jobs/${created.evaluation}/report`, { headers: auth });
   assert.equal(report.body.report.raw_metrics.count > 0, true);
+  const [north,south]=report.body.report.group_evaluations;
+  assert.equal(north.key.region,'North');
+  assert.equal(south.key.region,'South');
+  assert.equal(north.validation.horizon,3);
+  assert.ok(Math.abs(north.metrics.rmse*2-south.metrics.rmse)<0.001);
   assert.equal(report.body.report.cross_validation.status, 'available');
   assert.equal(report.body.report.cross_validation.plan.horizon, 3);
   assert.ok(report.body.report.cross_validation.plan.folds >= 2);
   const download = await request(base, `/api/agents/evaluation/jobs/${created.evaluation}/download`, { headers: auth });
-  assert.equal(download.body.version, 'evaluation-2.0');
+  assert.equal(download.body.version, 'evaluation-3.0');
   const advanced = await request(base, '/api/agents/evaluation/run', { method: 'POST', headers: authPost,
     body: JSON.stringify({ forecastRunId: created.forecast, config: { mode: 'advanced', folds: 2,
       validation_horizon: 2, max_model_fits: 2, policy: { acceptable_error_percent: 30,
@@ -148,11 +162,17 @@ async function main() {
   assert.equal(xaiReport.body.report.evaluation_run_id, created.evaluation);
   assert.equal(xaiReport.body.report.model_native.reproduction.passed, true);
   assert.equal(xaiReport.body.report.quality.score, null);
+  const [first,secondGroup]=xaiReport.body.report.group_explanations;
+  assert.equal(first.decision,north.decision.status);
+  assert.equal(secondGroup.decision,south.decision.status);
+  assert.equal(first.quality.status,'verified_reconstruction');
+  assert.equal(first.local[0].forecast*2,secondGroup.local[0].forecast);
+  console.log('PASS: group validation and attribution follow independently fitted models');
   const scenario = await request(base, `/api/agents/xai/jobs/${created.xai}/experiment`, { method: 'POST', headers: authPost,
     body: JSON.stringify({ horizonStep: 1, observationDelta: 5 }) });
   assert.equal(scenario.body.result.forecast_change, 5);
   const xaiDownload = await request(base, `/api/agents/xai/jobs/${created.xai}/download`, { headers: auth });
-  assert.equal(xaiDownload.body.contract_version, 1);
+  assert.equal(xaiDownload.body.contract_version, 2);
   console.log('PASS: explain, persist, reopen, experiment, and download XAI report');
 
   const biData = await request(base, '/api/agents/bi/run', { method: 'POST', headers: authPost,
@@ -183,6 +203,10 @@ async function main() {
   await poll(base, `/api/agents/bi/jobs/${created.biFull}`, auth);
   const fullReport = await request(base, `/api/agents/bi/jobs/${created.biFull}/report`, { headers: auth });
   assert.equal(fullReport.body.report.xai.status, 'selected');
+  const segments=fullReport.body.report.predictive.groups;
+  assert.equal(segments.length,2);
+  assert.equal(segments[0].decision,north.decision.status);
+  for(const group of segments) assert.equal(group.points.length,group.usable?3:0);
   assert.equal(fullReport.body.report.ids.forecast_run_id, created.forecast);
   const reliability = await request(base, `/api/agents/bi/jobs/${created.biFull}/question`, { method: 'POST', headers: authPost,
     body: JSON.stringify({ question: 'How reliable is the forecast?' }) });
@@ -199,7 +223,7 @@ async function main() {
       coefficients: [3], simulations: 100, seed: 1 }) });
   assert.equal(simulation.body.result.mean, 6);
   const downloadBi = await request(base, `/api/agents/bi/jobs/${created.biFull}/download`, { headers: auth });
-  assert.equal(downloadBi.body.contract_version, 1);
+  assert.equal(downloadBi.body.contract_version, 2);
   console.log('PASS: full BI handoff, evaluation question, decision comparison and report download');
 
   const tabular = new FormData();
@@ -217,7 +241,23 @@ async function main() {
   const tabularAnswer = await request(base, `/api/agents/bi/jobs/${created.biNoDate}/question`, { method: 'POST', headers: authPost,
     body: JSON.stringify({ question: 'What is the total measure?' }) });
   assert.equal(tabularAnswer.body.result.evidence.value, 13);
+  const selection = await request(base, '/api/agents/bi/jobs/'+created.biNoDate+'/explore', {
+    method:'POST',headers:authPost,body:JSON.stringify({plan:{measure:'measure',dimensions:['region'],filters:{region:['A']}}})});
+  assert.equal(selection.body.result.total,8);
+  assert.equal(selection.body.result.records,2);
+  assert.equal(selection.body.result.source_sha256,tabularReport.body.report.dataset_sha256);
   console.log('PASS: non-time-series tabular dataset analyzed without forecasting');
+
+  const otherEmail='other-'+Date.now()+'@example.test';
+  await request(base,'/api/auth/register',{method:'POST',headers:postHeaders,body:JSON.stringify({full_name:'Second User',email:otherEmail,password,confirm_password:password})});
+  const other=await request(base,'/api/auth/login',{method:'POST',headers:postHeaders,body:JSON.stringify({email:otherEmail,password})});
+  const second={...authPost,Authorization:'Bearer '+other.body.token};
+  for(const endpoint of ['report','download','events','export']){
+    const resp=await fetch(base+'/api/agents/bi/jobs/'+created.biData+'/'+endpoint,{headers:second,...(endpoint==='export'?{method:'POST',body:'{}'}:{})});
+    assert.equal(resp.status,404);
+  }
+  console.log('PASS: second account denied BI report, export, download and events');
+  if(process.env.GB_BROWSER==='1') await require('./browser-workflow')(base,email,password,created);
 
   const deletion = await request(base, `/api/agents/bi/jobs/${created.biNoDate}`, { method: 'DELETE', headers: authPost });
   assert.equal(deletion.body.success, true);
@@ -227,14 +267,16 @@ async function main() {
 
 main().catch(error => { console.error('FAIL:', error.message); console.error(output.join('').slice(-6000)); process.exitCode = 1; })
   .finally(async () => {
-    if (runner && runner.exitCode === null) { runner.kill('SIGTERM'); await Promise.race([new Promise(resolve => runner.once('exit', resolve)), delay(5000)]); }
+    if (runner && runner.exitCode === null) { if (runner.connected) runner.send('shutdown'); else runner.kill('SIGTERM'); await Promise.race([new Promise(resolve => runner.once('exit', resolve)), delay(5000)]); }
     try {
+      if (created.browserUpload) safeRemove('uploads',created.browserUpload.replace(/^uploads[\\/]/,''));
       if (created.upload) safeRemove('uploads', created.upload.replace(/^uploads[\\/]/, ''));
       if (created.uploadNoDate) safeRemove('uploads', created.uploadNoDate.replace(/^uploads[\\/]/, ''));
       if (created.user && created.processing) safeRemove('processed', `user_${created.user}/${created.processing}`);
       if (created.user && created.forecast) { safeRemove('forecasts', `${created.user}/${created.forecast}`); safeRemove('models', `${created.user}/${created.forecast}`); }
       if (created.user && created.evaluation) safeRemove('evaluations', `${created.user}/${created.evaluation}`);
       if (created.user && created.advancedEvaluation) safeRemove('evaluations', `${created.user}/${created.advancedEvaluation}`);
+      if (created.user && created.browserXai) safeRemove('xai', `${created.user}/${created.browserXai}`);
       if (created.user && created.xai) safeRemove('xai', `${created.user}/${created.xai}`);
       if (created.user && created.biData) safeRemove('bi', `${created.user}/${created.biData}`);
       if (created.user && created.biFull) safeRemove('bi', `${created.user}/${created.biFull}`);

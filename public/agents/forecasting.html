@@ -15,7 +15,8 @@
   <link rel="stylesheet" href="/css/forecasting.css">
 
   <!-- Chart.js for multi-series forecasting visualizations -->
-  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="/vendor/chart.js"></script>
+<link rel="stylesheet" href="/css/workspace.css">
 </head>
 <body class="dashboard-body">
 
@@ -208,7 +209,18 @@
         <div class="config-grid">
           <!-- Horizon -->
           <div class="form-group-custom">
-            <label for="cfg-horizon">Forecast Horizon</label>
+            <details class="gb-config"><summary>Independent group forecasts</summary>
+<label>Dimensions (up to three)<select id="group-fields" multiple size="4"></select></label>
+<label>Group budget<input type="number" min="1" max="20" value="5" id="group-budget"></label>
+<label>Optional ordered keys as JSON<textarea id="group-keys" placeholder='[["East"],["West"]]'></textarea></label>
+<p>Each group trains separately. Holdout comparisons are exploratory. Group totals may differ from the overall forecast.</p></details>
+<details class="gb-config"><summary>LightGBM scheduled inputs</summary>
+<label>Availability<select id="feature-mode"><option value="">No external input</option><option value="known_future">Known schedule</option><option value="scenario">Supplied future scenario</option><option value="historical" disabled>Historical only (unsupported)</option></select></label>
+<label>Numeric columns, comma separated<input id="feature-names"></label>
+<label>Future rows with date and all selected columns (JSON)<textarea id="feature-rows"></textarea></label>
+<label><input type="checkbox" id="feature-known"> Historical schedules were known at each forecast origin</label>
+<p>Select LightGBM. Run separately from group analysis. Future scenarios are assumptions.</p></details>
+<label for="cfg-horizon">Forecast Horizon</label>
             <input type="number" id="cfg-horizon" min="1" max="180" value="12" required>
             <span class="field-tooltip" id="horizon-helper">Next 12 periods</span>
           </div>
@@ -226,6 +238,18 @@
 
           <!-- Holdout Size -->
           <div class="form-group-custom">
+            <label for="cfg-holdout-strategy">Validation holdout</label>
+            <select id="cfg-holdout-strategy">
+              <option value="percentage" selected>Percentage of history</option>
+              <option value="count">Fixed observation count</option>
+              <option value="horizon">Same count as forecast horizon</option>
+            </select>
+          </div>
+          <div class="form-group-custom" id="cfg-holdout-count-group" hidden>
+            <label for="cfg-holdout-count">Holdout observations</label>
+            <input id="cfg-holdout-count" type="number" min="1" step="1" value="12">
+          </div>
+          <div class="form-group-custom" id="cfg-holdout-percent-group">
             <label for="cfg-holdout">Holdout Size (%)</label>
             <select id="cfg-holdout">
               <option value="0.20" selected>20% (recommended)</option>
@@ -233,7 +257,7 @@
               <option value="0.25">25%</option>
               <option value="0.30">30%</option>
             </select>
-            <details class="field-details"><summary>How is holdout used?</summary>The latest historical observations are reserved for evaluation. Time order is preserved; the holdout length is also limited by the horizon and available history.</details>
+            <details class="field-details"><summary>How is holdout used?</summary>The latest historical observations are reserved for evaluation. Percentage holdout uses ceiling(total observations × percentage). Forecast horizon is independent unless you explicitly select horizon-based holdout.</details>
           </div>
 
           <!-- Confidence Intervals -->
@@ -438,5 +462,6 @@
 
   <script src="/js/api.js"></script>
   <script src="/js/forecasting.js"></script>
+<script src="/js/workspace.js"></script>
 </body>
 </html>

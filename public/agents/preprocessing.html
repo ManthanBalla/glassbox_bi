@@ -14,7 +14,8 @@
   <link rel="stylesheet" href="/css/preprocessing.css">
 
   <!-- Chart.js for time-series visualization -->
-  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="/vendor/chart.js"></script>
+<link rel="stylesheet" href="/css/workspace.css">
 </head>
 <body class="dashboard-body">
 
@@ -227,6 +228,8 @@
         </table>
       </div>
 
+      <div id="profile-charts" class="profile-chart-grid" aria-label="Data distributions"></div>
+
       <!-- Raw Sample Preview -->
       <details class="quiet-details"><summary>View raw sample</summary>
       <div class="table-responsive-wrapper">
@@ -261,7 +264,7 @@
               <span>Date Column</span>
               <span class="badge badge-teal" style="font-size: 0.65rem;">Auto</span>
             </label>
-            <select id="cfg-date-col" required></select>
+             <select id="cfg-date-col"></select>
           </div>
 
           <!-- Target Column -->
@@ -270,7 +273,7 @@
               <span>Target Column</span>
               <span class="badge badge-teal" style="font-size: 0.65rem;">Suggested</span>
             </label>
-            <select id="cfg-target-col" required></select>
+             <select id="cfg-target-col"></select>
           </div>
 
           <!-- Frequency -->
@@ -278,7 +281,9 @@
             <label for="cfg-frequency">Time Frequency</label>
             <select id="cfg-frequency">
               <option value="auto" selected>Auto-detect (recommended)</option>
+              <option value="hourly">Hourly</option>
               <option value="daily">Daily (D)</option>
+              <option value="business_day">Business day</option>
               <option value="weekly">Weekly (W)</option>
               <option value="monthly">Monthly (M)</option>
               <option value="quarterly">Quarterly (Q)</option>
@@ -289,20 +294,23 @@
 
           <!-- Duplicate Timestamps -->
           <div class="form-group-custom">
-            <label for="cfg-dup-agg">Duplicate Timestamps</label>
-            <select id="cfg-dup-agg">
-              <option value="sum" selected>Sum (recommended)</option>
+             <label for="cfg-dup-agg">Forecast target aggregation</label>
+            <select id="cfg-dup-agg"><option value="weighted_mean">Weighted mean</option>
+              <option value="" selected>Choose based on target meaning</option>
+              <option value="sum">Sum (additive measures)</option>
               <option value="mean">Mean</option>
+              <option value="median">Median</option>
               <option value="max">Max</option>
               <option value="min">Min</option>
               <option value="first">First</option>
+              <option value="last">Last</option>
             </select>
-            <small id="aggregation-status" class="setting-status">Recommended for volume targets</small>
+             <label>Weight column for weighted means<input id="cfg-weight" placeholder="Standardized column name"></label><small id="aggregation-status" class="setting-status">Sum suits additive volumes. Choose mean for rates; business rows are preserved separately.</small>
           </div>
         </div>
         <h3 class="section-label">Data quality</h3>
         <div class="config-grid quality-config">
-          <div class="form-group-custom"><label>Missing Value Handling</label><div class="readonly-setting">Automatic</div></div>
+          <div class="form-group-custom"><label>Missing Value Handling</label><div class="readonly-setting">Preserve target gaps and missing categories; impute eligible quantitative features with the median.</div></div>
 
           <!-- Outlier Action -->
           <div class="form-group-custom">
@@ -322,20 +330,23 @@
             <select id="cfg-outlier-method">
               <option value="iqr" selected>IQR (recommended)</option>
               <option value="zscore">Z-Score</option>
+              <option value="modified_zscore">Modified Z-Score (MAD)</option>
             </select>
           </div>
 
           <!-- Missing Values Drop Threshold -->
           <div class="form-group-custom">
-            <label for="cfg-missing-threshold">Drop Missing (%)</label>
+            <label for="cfg-missing-threshold">Sparse column threshold (%)</label>
             <input type="number" id="cfg-missing-threshold" min="20" max="99" value="60">
+            <label><input type="checkbox" id="cfg-drop-sparse"> Drop columns above this threshold</label>
+            <label><input type="checkbox" id="cfg-impute-categorical"> Fill missing categories with the most common observed value</label>
           </div>
 
           <!-- Missing Imputation Rule -->
           <div class="form-group-custom">
-            <label for="cfg-imputation-strategy">Target Imputation</label>
+            <label for="cfg-imputation-strategy">Forecast training imputation</label>
             <select id="cfg-imputation-strategy"><option value="linear" selected>Linear interpolation</option><option value="forward_fill">Forward fill</option></select>
-            <small class="setting-status" id="imputation-status">Numeric: median · text: mode</small>
+            <small class="setting-status" id="imputation-status">Applied to training periods after chronological splitting. Holdout targets remain observed.</small>
           </div>
         </div></details>
 
@@ -439,10 +450,10 @@
         </details>
 
         <!-- Visualization Chart: Target Series Trend -->
-        <div class="chart-card">
+        <div class="chart-card" id="result-time-chart">
           <div class="chart-header">
-            <h3>Raw vs cleaned target</h3>
-            <span class="badge badge-teal" id="chart-target-badge">Cleaned Continuous Signal</span>
+            <h3>Observed vs forecast-ready target</h3>
+            <span class="badge badge-teal" id="chart-target-badge">Same time granularity</span>
           </div>
           <div class="chart-wrapper">
             <canvas id="targetTimeSeriesChart"></canvas>
@@ -469,7 +480,8 @@
               <tbody id="cleaned-preview-tbody"></tbody>
             </table>
           </div>
-          <a id="btn-view-full-dataset" class="text-action" href="#">View full dataset via CSV</a>
+          <a id="btn-view-full-dataset" class="text-action" href="#">Download forecast-ready CSV</a>
+          <a id="btn-download-business" class="text-action" href="#">Download detailed business data</a>
         </div>
 
         <div class="step-actions">
@@ -517,5 +529,6 @@
 
   <script src="/js/api.js"></script>
   <script src="/js/preprocessing.js"></script>
+<script src="/js/workspace.js"></script>
 </body>
 </html>

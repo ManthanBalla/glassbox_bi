@@ -16,6 +16,8 @@ document.addEventListener('DOMContentLoaded', () => {
   let currentJobId = null;
   let pollingInterval = null;
   let chartInstance = null;
+  let profileChartInstances = [];
+  let roleOverrides = {};
 
   // DOM Elements
   const alertBanner = document.getElementById('agent-alert-banner');
@@ -167,6 +169,8 @@ document.addEventListener('DOMContentLoaded', () => {
       }
 
       availableDatasets = data.datasets;
+      const active=sessionStorage.getItem('gbWorkspace');
+      if(active)availableDatasets.sort((a,b)=>Number(String(b.id)===active)-Number(String(a.id)===active));
       if (emptyState) emptyState.style.display = 'none';
       if (tableContainer) tableContainer.style.display = 'block';
 
@@ -308,13 +312,14 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function renderProfileStep(data) {
+    roleOverrides = {};
     const prof = data.profile || {};
     document.getElementById('prof-rows').textContent = (prof.total_rows || 0).toLocaleString();
     document.getElementById('prof-cols').textContent = (prof.total_columns || 0).toLocaleString();
     document.getElementById('prof-missing').textContent = `${prof.quality_breakdown?.missing_pct ?? 0}%`;
     document.getElementById('prof-dups').textContent = (prof.duplicate_rows || 0).toLocaleString();
     
-    const qualityVal = prof.quality_score !== undefined ? prof.quality_score : 100;
+    const qualityVal = prof.quality_score !== undefined ? prof.quality_score : 0;
     const scoreElem = document.getElementById('prof-score');
     scoreElem.textContent = qualityVal + '/100';
     if (qualityVal >= 80) scoreElem.style.color = 'var(--color-accent)';
@@ -357,21 +362,52 @@ document.addEventListener('DOMContentLoaded', () => {
     // Column table
     const colTbody = document.getElementById('columns-profile-tbody');
     colTbody.innerHTML = '';
-    (prof.columns || []).forEach(c => {
+    (prof.columns || []).forEach((c, index) => {
       const tr = document.createElement('tr');
-      const minMaxStr = (c.min !== undefined && c.max !== undefined)
-        ? `${c.min} / ${c.max} (μ: ${c.mean})`
-        : '-';
       const missingBadgeClass = c.missing_pct > 20 ? 'badge-error' : (c.missing_pct > 0 ? 'badge-warning' : 'badge-teal');
-
-      const role = c.name === data.detected_date_column ? 'Date candidate' : c.name === data.suggested_target_column ? 'Target candidate' : (roles.business_dimensions || []).some(d => d.column === c.name) ? 'Dimension' : 'Feature';
-      tr.innerHTML = `
-        <td style="font-weight: 600; color: var(--color-primary);">${c.name}</td>
-        <td><code>${c.dtype}</code></td>
-        <td><span class="badge ${missingBadgeClass}" style="font-size: 0.72rem;">${c.missing_pct}%</span></td>
-        <td>${role}</td>
-      `;
+      const semantic = roles.columns?.[index];
+      const name = document.createElement('td'); name.textContent = c.name;
+      const dtype = document.createElement('td'); dtype.textContent = c.dtype;
+      const missing = document.createElement('td'); missing.className = missingBadgeClass; missing.textContent = `${c.missing_pct}%`;
+      const roleCell = document.createElement('td');
+      if (semantic) {
+        const select = document.createElement('select');
+        select.className = 'semantic-role-select';
+        select.setAttribute('aria-label', `Semantic role for ${c.name}`);
+        ['datetime','numerical_measure','continuous_variable','discrete_numerical','categorical_dimension','ordinal_category','boolean','binary_flag','primary_identifier','foreign_identifier','text','target','external_feature','derived','unknown'].forEach(value => {
+          const option = new Option(value.replaceAll('_', ' '), value);
+          select.add(option);
+        });
+        select.value = semantic.role;
+        select.addEventListener('change', () => { roleOverrides[semantic.column] = select.value; });
+        const detail = document.createElement('small');
+        detail.className = 'semantic-role-detail';
+        detail.textContent = `${semantic.confidence}% heuristic confidence · ${semantic.reason}. Allowed: ${semantic.allowed_operations.join(', ')}.${semantic.manual_confirmation_required ? ' Review recommended.' : ''}`;
+        roleCell.append(select, detail);
+      } else roleCell.textContent = 'Unknown';
+      tr.append(name, dtype, missing, roleCell);
       colTbody.appendChild(tr);
+    });
+
+    profileChartInstances.forEach(chart => chart.destroy());
+    profileChartInstances = [];
+    const chartsHost = document.getElementById('profile-charts');
+    chartsHost.replaceChildren();
+    (data.chart_specs || []).forEach(spec => {
+      const card = document.createElement('section'); card.className = 'chart-card';
+      const title = document.createElement('h3'); title.textContent = spec.title;
+      const note = document.createElement('small');
+      note.textContent = `Counts from all ${Number(spec.source_rows).toLocaleString()} rows${spec.limited_to_top ? ` · top ${spec.limited_to_top} shown` : ''}`;
+      const wrapper = document.createElement('div'); wrapper.className = 'chart-wrapper';
+      const canvas = document.createElement('canvas'); wrapper.appendChild(canvas);
+      card.append(title, note, wrapper); chartsHost.appendChild(card);
+      if (typeof Chart !== 'undefined') profileChartInstances.push(new Chart(canvas, {
+        type: 'bar',
+        data: { labels: spec.labels, datasets: [{ label: 'Rows', data: spec.values, backgroundColor: spec.type === 'histogram' ? '#2563eb' : '#7c3aed' }] },
+        options: { responsive: true, maintainAspectRatio: false, indexAxis: spec.type === 'bar' ? 'y' : 'x',
+          plugins: { legend: { display: false }, tooltip: { callbacks: { label: context => `Rows: ${Number(context.parsed[spec.type === 'bar' ? 'x' : 'y']).toLocaleString()}` } } },
+          scales: { x: { title: { display: true, text: spec.type === 'histogram' ? spec.column : 'Rows' } }, y: { title: { display: true, text: spec.type === 'histogram' ? 'Rows' : spec.column } } } }
+      }));
     });
 
     // Raw sample preview table (first 5 rows)
@@ -420,12 +456,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const cols = data.standardized_columns || (data.profile.columns || []).map(c => c.name);
     const detectedDate = data.detected_date_column;
     const suggestedTarget = data.suggested_target_column;
-    if (!detectedDate) {
-      const placeholder = document.createElement('option'); placeholder.value = ''; placeholder.textContent = 'Choose a date column'; placeholder.selected = true; placeholder.disabled = true; dateSelect.appendChild(placeholder);
-    }
-    if (!suggestedTarget) {
-      const placeholder = document.createElement('option'); placeholder.value = ''; placeholder.textContent = 'Choose a target column'; placeholder.selected = true; placeholder.disabled = true; targetSelect.appendChild(placeholder);
-    }
+    const noDate = new Option('No date column — business analytics only', ''); dateSelect.add(noDate);
+    const noTarget = new Option('No numeric target — business analytics only', ''); targetSelect.add(noTarget);
 
     cols.forEach(col => {
       // Date option
@@ -452,14 +484,14 @@ document.addEventListener('DOMContentLoaded', () => {
       if (rc.outlier_method) document.getElementById('cfg-outlier-method').value = rc.outlier_method;
       if (rc.missing_threshold) document.getElementById('cfg-missing-threshold').value = rc.missing_threshold;
       if (rc.imputation_strategy) document.getElementById('cfg-imputation-strategy').value = rc.imputation_strategy;
-      document.getElementById('recommendation-summary').textContent = `Date: ${data.detected_date_column || 'review needed'} · Target: ${data.suggested_target_column || 'review needed'} · Frequency: auto · Aggregation: ${rc.duplicate_aggregation} · Missing: automatic · Outliers: flag`;
+      document.getElementById('recommendation-summary').textContent = `Date: ${data.detected_date_column || 'business analytics only'} · Target: ${data.suggested_target_column || 'business analytics only'} · Frequency: auto · Aggregation: ${rc.duplicate_aggregation || 'choose based on target meaning'} · Target gaps: preserved · Outliers: flagged`;
       document.getElementById('frequency-status').textContent = 'Frequency will be inferred from the date sequence';
-      document.getElementById('aggregation-status').textContent = `Recommended for ${rc.target_column}`;
+      document.getElementById('aggregation-status').textContent = rc.duplicate_aggregation ? `Heuristic suggestion for ${rc.target_column}; review before processing.` : 'Select an aggregation if timestamps or calendar periods will be combined.';
     }
   }
 
   document.getElementById('cfg-imputation-strategy')?.addEventListener('change', event => {
-    document.getElementById('imputation-status').textContent = `${event.target.value === 'forward_fill' ? 'Use latest observed target' : 'Interpolate target'} · Numeric: median · text: mode`;
+    document.getElementById('imputation-status').textContent = `${event.target.value === 'forward_fill' ? 'Forward fill' : 'Linear interpolation'} is fitted on training periods only; holdout targets remain observed.`;
   });
 
   // Step navigation buttons
@@ -492,11 +524,14 @@ document.addEventListener('DOMContentLoaded', () => {
         date_column: dateCol,
         target_column: targetCol,
         frequency: freq,
-        duplicate_aggregation: dupAgg,
+        duplicate_aggregation: dupAgg, weight_column: dupAgg === "weighted_mean" ? document.getElementById("cfg-weight").value.trim() : null,
         outlier_action: outlierAction,
         outlier_method: outlierMethod,
         missing_threshold: missingThreshold,
+        drop_sparse_columns: document.getElementById('cfg-drop-sparse').checked,
+        impute_categorical: document.getElementById('cfg-impute-categorical').checked,
         imputation_strategy: imputationStrategy,
+        semantic_roles: roleOverrides,
         sheet_name: activeSheetName || undefined
       };
 
@@ -579,27 +614,28 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Quality Score
     const qBefore = quality.before !== undefined ? quality.before : 0;
-    const qAfter = quality.after !== undefined ? quality.after : 100;
+    const qAfter = quality.after !== undefined ? quality.after : 0;
     document.getElementById('res-score-after').textContent = qAfter;
     document.getElementById('res-score-before').textContent = `from ${qBefore}`;
     
     const deltaElem = document.getElementById('res-quality-improvement');
     const delta = qAfter - qBefore;
-    deltaElem.textContent = `${delta >= 0 ? '+' : ''}${delta.toFixed(1)} Pts (${quality.improvement_pct || 0}% Improvement)`;
+    deltaElem.textContent = `${delta >= 0 ? '+' : ''}${delta.toFixed(1)} points change`;
 
     // Readiness Score
     const rScore = readiness.score !== undefined ? readiness.score : 0;
     document.getElementById('res-readiness-num').textContent = `${rScore}/100`;
     const rBadge = document.getElementById('res-readiness-badge');
     const rStatus = readiness.overall_status || 'READY';
+    const businessOnly = !dataset.date_column || !dataset.target_column;
     rBadge.textContent = rStatus;
     rBadge.className = `score-badge-status status-${rStatus.toLowerCase()}`;
 
     // Summary Metrics
     document.getElementById('summary-rows').textContent = `${dataset.rows_before || '-'} → ${dataset.rows_after || '-'}`;
     document.getElementById('summary-cols').textContent = `${dataset.columns_before || '-'} → ${dataset.columns_after || '-'}`;
-    document.getElementById('summary-freq').textContent = dataset.frequency || 'Regular';
-    document.getElementById('summary-target').textContent = dataset.target_column || '-';
+    document.getElementById('summary-freq').textContent = dataset.frequency || 'Business only';
+    document.getElementById('summary-target').textContent = dataset.target_column || 'None selected';
 
     // Readiness Checklist
     const checklistContainer = document.getElementById('readiness-checklist-container');
@@ -613,7 +649,7 @@ document.addEventListener('DOMContentLoaded', () => {
       itemDiv.innerHTML = `
         <div class="readiness-icon ${iconClass}">${iconSymbol}</div>
         <div class="readiness-body">
-          <h4>${item.check} (${item.score}/${item.max_score} pts)</h4>
+           <h4>${item.check}${item.score === undefined ? '' : ` (${item.score}/${item.max_score} pts)`}</h4>
           <p>${item.reason}</p>
         </div>
       `;
@@ -665,7 +701,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     const healthBox = document.getElementById('health-grid');
     healthBox.replaceChildren();
-    [`${health.invalid_dates ?? 0} invalid dates`, `${health.duplicate_dates ?? 0} duplicate dates`, `${health.missing_periods ?? 0} periods filled`, `Frequency: ${dataset.frequency || '-'}`, health.target_constant ? 'Target is constant' : 'Target varies', health.sufficient_history ? 'Sufficient history' : 'Short history'].forEach(value => {
+    (businessOnly ? ['No time-series configuration selected; detailed business data remains available.'] : [`${health.invalid_dates ?? 0} invalid dates`, `${health.duplicate_dates ?? 0} repeated timestamps`, `${health.missing_periods ?? 0} unobserved periods`, `Frequency: ${dataset.frequency || '-'}`, health.target_constant ? 'Target is constant' : 'Target varies', health.sufficient_history ? 'Sufficient history' : 'Short history']).forEach(value => {
       const item = document.createElement('span'); item.className = 'insight-chip'; item.textContent = value; healthBox.appendChild(item);
     });
     document.getElementById('coverage-details').textContent = `${health.date_start || '-'} → ${health.date_end || '-'} · Expected: ${health.expected_observations ?? '-'} · Observed: ${health.observed_observations ?? '-'} · Largest gap: ${health.largest_gap ?? 0} periods · Longest continuous run: ${health.longest_continuous_run ?? 0}`;
@@ -683,10 +719,15 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     document.getElementById('btn-download-report').href = `/api/agents/preprocessing/jobs/${data.job.id}/report/download`;
     document.getElementById('btn-view-full-dataset').href = `/api/agents/preprocessing/jobs/${data.job.id}/download`;
-    if (dataset.id) document.getElementById('btn-continue-forecasting').href = `/agents/forecasting.html?dataset=${encodeURIComponent(dataset.id)}`;
+    document.getElementById('btn-view-full-dataset').textContent = businessOnly ? 'Download business CSV' : 'Download forecast-ready CSV';
+    document.getElementById('btn-download-business').style.display = businessOnly ? 'none' : '';
+    document.getElementById('btn-download-business').href = `/api/agents/preprocessing/jobs/${data.job.id}/business/download`;
+    document.getElementById('btn-continue-forecasting').style.display = businessOnly || dataset.frequency === 'irregular' ? 'none' : '';
+    if (dataset.id && !businessOnly) document.getElementById('btn-continue-forecasting').href = `/agents/forecasting.html?dataset=${encodeURIComponent(dataset.id)}`;
 
     // Chart.js Visualization
-    renderTimeSeriesChart(data.chart_cleaned?.length ? data.chart_cleaned : sampleData, dataset.date_column, dataset.target_column, data.raw_chart || [], data.time_health?.missing_dates || [], data.outlier_events || []);
+    document.getElementById('result-time-chart').style.display = businessOnly ? 'none' : '';
+    if (!businessOnly) renderTimeSeriesChart(data.chart_cleaned?.length ? data.chart_cleaned : sampleData, dataset.date_column, dataset.target_column, data.raw_chart || [], data.time_health?.missing_dates || [], data.outlier_events || []);
 
     // Audit Log Timeline
     const timelineContainer = document.getElementById('audit-timeline-container');
@@ -777,17 +818,17 @@ document.addEventListener('DOMContentLoaded', () => {
       type: 'line',
       data: {
         labels: labels,
-        datasets: [{ label: 'Raw target', data: rawValues, borderColor: '#94a3b8', borderWidth: 1.5, pointRadius: 1, tension: 0.1, fill: false }, {
-          label: `Cleaned Target: ${targetCol}`,
+        datasets: [{ label: 'Observed target at selected frequency', data: rawValues, borderColor: '#2563eb', borderWidth: 1.5, pointRadius: 1, tension: 0.1, fill: false }, {
+          label: `Forecast-ready ${targetCol}`,
           data: values,
-          borderColor: '#0d9488',
-          backgroundColor: 'rgba(13, 148, 136, 0.08)',
+          borderColor: '#7c3aed',
+          backgroundColor: 'rgba(124, 58, 237, 0.08)',
           borderWidth: 2,
           pointRadius: 2,
           pointHoverRadius: 5,
           tension: 0.15,
           fill: true
-        }, { label: 'Filled periods', data: filledValues, showLine: false, pointRadius: 4, backgroundColor: '#0284c7' }, { label: 'Flagged outliers', data: outlierValues, showLine: false, pointRadius: 4, backgroundColor: '#d97706' }]
+        }, { label: 'Flagged outliers', data: outlierValues, showLine: false, pointRadius: 4, backgroundColor: '#d97706' }]
       },
       options: {
         responsive: true,
@@ -799,7 +840,11 @@ document.addEventListener('DOMContentLoaded', () => {
           },
           tooltip: {
             mode: 'index',
-            intersect: false
+            intersect: false,
+            callbacks: {
+              title: items => items.length ? new Date(items[0].label).toLocaleDateString() : '',
+              label: item => `${item.dataset.label}: ${item.parsed.y == null ? 'Unobserved' : Number(item.parsed.y).toLocaleString(undefined, { maximumFractionDigits: 2 })}`
+            }
           }
         },
         scales: {
@@ -807,12 +852,13 @@ document.addEventListener('DOMContentLoaded', () => {
             grid: { display: false },
             ticks: {
               maxTicksLimit: 12,
-              font: { family: 'Inter', size: 11 }
+              font: { family: 'Inter', size: 11 },
+              callback: (_, index) => { const value = labels[index]; return value ? new Date(value).toLocaleDateString() : ''; }
             }
           },
           y: {
             grid: { color: 'rgba(226, 232, 240, 0.6)' },
-            ticks: { font: { family: 'Inter', size: 11 } }
+            ticks: { font: { family: 'Inter', size: 11 }, callback: value => Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(value) }
           }
         }
       }

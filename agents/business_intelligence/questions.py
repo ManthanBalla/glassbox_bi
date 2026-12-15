@@ -3,7 +3,7 @@ import re
 
 import pandas as pd
 
-from analysis import describe, kind, number, relationship
+from analysis import permitted, describe, kind, number, relationship
 
 
 def resolve(question, columns):
@@ -17,6 +17,13 @@ def answer(frame, question, context=None, forecast=None, evaluation=None, xai=No
         raise ValueError("Question must contain 1 to 500 characters")
     q = question.strip().casefold()
     context = context or {}
+    from planner import dispatch
+    try:
+        parsed = dispatch(frame,q,context,forecast,evaluation,xai)
+        if parsed is not None:
+            return parsed
+    except (ValueError,TypeError,KeyError) as exc:
+        return unsupported(str(exc), {"version":2,"intent":"clarify"})
     columns = resolve(q, frame.columns)
     plan = {"version": 1, "intent": None, "columns": columns, "filters": {}, "operation": None}
     asks_explanation = any(term in q for term in ("why model", "why did the model", "why was the model", "explain model", "xai", "explanation"))
@@ -32,7 +39,7 @@ def answer(frame, question, context=None, forecast=None, evaluation=None, xai=No
                           plan, {"decision": decision, "reliability": evaluation.get("reliability")}, "evaluation_report")
         plan.update(intent="forecast_retrieval", operation="read_saved_forecast")
         decision = (evaluation or {}).get("decision") or {}
-        points = forecast.get("future_points", []) if decision.get("downstream_suitable") else []
+        points = forecast.get("future_points", []) if permitted(evaluation,xai) else []
         return result(f"The selected model is {forecast.get('winner_model')}. " +
                       (f"{len(points)} saved future points are eligible for downstream use." if points else "Future values are restricted until a suitable evaluation is selected."),
                       plan, {"points": points, "decision": decision.get("status")}, "forecast_report")
@@ -48,7 +55,7 @@ def answer(frame, question, context=None, forecast=None, evaluation=None, xai=No
         plan.update(intent="xai_retrieval", operation="read_saved_model_evidence")
         return result(native.get("construction", "Model evidence unavailable") +
                       " A specific forecast horizon is needed for a local contribution explanation.", plan,
-                      {"model_native": native, "quality": xai.get("quality")}, "xai_report")
+                      {"model_native": native if permitted(evaluation,xai) else {"construction":native.get("construction"),"restricted":True}, "quality": xai.get("quality")}, "xai_report")
     if "correlat" in q or "relationship" in q or "trend" in q:
         if len(columns) != 2:
             return unsupported("Name exactly two columns for a relationship question", plan)
@@ -58,6 +65,7 @@ def answer(frame, question, context=None, forecast=None, evaluation=None, xai=No
             return unsupported(evidence.get("reason", "Relationship unavailable"), plan)
         statement = (f"Observed monthly mean of {evidence['columns'][1]} spans {len(evidence['periods'])} months. "
                      "Partial months may affect comparisons." if "periods" in evidence else
+                     f"Association strength V = {evidence['cramers_v']:.3f}" if "cramers_v" in evidence else
                      f"Pearson correlation is {evidence['pearson']:.3f} across {evidence['n']} paired rows. "
                      "Association does not establish causation." if "pearson" in evidence else
                      f"Compared {len(evidence['groups'])} groups across {evidence['n']} rows.")
@@ -69,54 +77,10 @@ def answer(frame, question, context=None, forecast=None, evaluation=None, xai=No
         plan.update(intent="column_description", operation="describe_column")
         return result(f"{columns[0]} has {evidence['count']} observed values and {evidence['missing']} missing values.",
                       plan, evidence, "observed_dataset")
-    if ("count" in q or "how many rows" in q or "number of rows" in q) and not columns:
+    if q.rstrip("?. ") in ("count","row count","count rows","how many rows","number of rows","how many rows are there","how many records") and not columns:
         plan.update(intent="count", operation="count_rows")
         return result(f"The dataset contains {len(frame)} rows.", plan,
                       {"value": len(frame), "formula": "COUNT(rows)", "rows": len(frame)}, "observed_dataset")
-    numeric = [name for name in columns if kind(frame[name]) == "numeric"]
-    dimensions = [name for name in columns if kind(frame[name]) in {"categorical", "boolean"}]
-    if not numeric and context.get("measure") in frame:
-        numeric = [context["measure"]]
-    if not dimensions and ("group by" in q or "by " in q) and context.get("dimension") in frame:
-        dimensions = [context["dimension"]]
-    operation = ("mean" if any(word in q for word in ("average", "mean")) else
-                 "sum" if any(word in q for word in ("total", "sum")) else
-                 "count" if "count" in q else None)
-    if operation is None and ("group by" in q or q.startswith("now by ")):
-        operation = context.get("operation")
-    if operation and len(numeric) == 1:
-        measure = numeric[0]
-        series = pd.to_numeric(frame[measure], errors="coerce")
-        if dimensions:
-            if len(dimensions) != 1:
-                return unsupported("Name one grouping column", plan)
-            dimension = dimensions[0]
-            grouped = frame.assign(_bi_value=series).groupby(dimension, dropna=False)["_bi_value"].agg(operation)
-            grouped = grouped.sort_values(ascending=False).head(100)
-            rows = [{"group": str(key), "value": number(value)} for key, value in grouped.items()]
-            plan.update(intent="grouped_aggregation", operation=operation, columns=[measure, dimension])
-            evidence = {"rows": rows, "formula": f"{operation.upper()}({measure}) GROUP BY {dimension}",
-                        "sample_size": len(frame), "limited_to_top": 100, "metric": measure, "dimension": dimension}
-            return result(f"Calculated {operation} of {measure} for {len(rows)} displayed groups. The highest displayed group is {rows[0]['group']} ({rows[0]['value']})" if rows else "No groups with usable values were found.",
-                          plan, evidence, "observed_dataset", {"measure": measure, "dimension": dimension, "operation": operation})
-        value = number(series.agg(operation))
-        plan.update(intent="aggregation", operation=operation, columns=[measure])
-        return result(f"{operation.title()} of {measure}: {value} across {int(series.notna().sum())} observed values.",
-                      plan, {"value": value, "formula": f"{operation.upper()}({measure})",
-                             "sample_size": int(series.notna().sum()), "column": measure},
-                      "observed_dataset", {"measure": measure, "operation": operation})
-    if "top" in q or "highest" in q or "best" in q:
-        if len(numeric) != 1 or len(dimensions) != 1:
-            return unsupported("Name one numeric measure and one category for ranking", plan)
-        amount = re.search(r"\btop\s+(\d+)\b", q)
-        n = min(20, max(1, int(amount.group(1)))) if amount else 5
-        measure, dimension = numeric[0], dimensions[0]
-        grouped = frame.assign(_bi_value=pd.to_numeric(frame[measure], errors="coerce")).groupby(dimension, dropna=False)["_bi_value"].sum().sort_values(ascending=False).head(n)
-        rows = [{"group": str(key), "value": number(value)} for key, value in grouped.items()]
-        plan.update(intent="ranking", operation="sum_then_descending", columns=[measure, dimension])
-        return result(f"Top {len(rows)} {dimension} groups by arithmetic total of {measure}.", plan,
-                      {"rows": rows, "formula": f"TOP {n} SUM({measure}) GROUP BY {dimension}", "sample_size": len(frame)},
-                      "observed_dataset", {"measure": measure, "dimension": dimension})
     return unsupported("I can answer supported counts, totals, averages, grouped rankings, column descriptions, relationships, forecasts, evaluation and XAI questions. Name the relevant columns explicitly.", plan)
 
 

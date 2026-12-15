@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 
 from pipeline import ForecastingPipeline
+from metrics import evaluate_forecast
 
 
 class ForecastRefinementTests(unittest.TestCase):
@@ -55,13 +56,13 @@ class ForecastRefinementTests(unittest.TestCase):
         self.assertEqual(metadata["prediction_levels"], [0.95])
         self.assertEqual(metadata["selected_models"], ["Seasonal Naive"])
 
-    def test_horizon_adjustment_is_recorded(self):
+    def test_horizon_is_independent_of_holdout(self):
         pipeline = self.pipeline(selected_models=[], horizon=100)
         report = pipeline.run()
         self.assertEqual(report["requested_horizon"], 100)
-        self.assertEqual(report["horizon"], 35)
-        self.assertTrue(pipeline.validation_result["horizon_adjusted"])
-        self.assertTrue(any("Clamping horizon" in warning for warning in report["warnings"]))
+        self.assertEqual(report["horizon"], 100)
+        self.assertEqual(report["holdout_observations"], 14)
+        self.assertEqual(report["holdout_strategy"], "percentage")
 
     def test_one_model_failure_does_not_stop_baseline_forecast(self):
         pipeline = self.pipeline(selected_models=["ETS (Exponential Smoothing)"])
@@ -82,12 +83,16 @@ class ForecastRefinementTests(unittest.TestCase):
         self.assertEqual(validation["checks"]["missing_periods"], 2)
 
     def test_frequency_cycles_and_ranking_metrics(self):
-        for frequency, expected in [("D", 7), ("W", 52), ("M", 12)]:
+        for frequency in ("D", "W", "M"):
             pipeline = self.pipeline(name=frequency, selected_models=[], ranking_metric="smape")
             pipeline.frequency = "MS" if frequency == "M" else frequency
             pipeline.step1_load()
             pipeline.step2_validate()
-            self.assertEqual(pipeline.seasonal_period, expected)
+            self.assertEqual(pipeline.seasonal_period, 1)
+            pipeline.step5_split()
+            evidence = pipeline.detect_training_seasonality()
+            self.assertIn("decision", evidence)
+            self.assertEqual(evidence["training_observations"], len(pipeline.train_df))
 
         pipeline = self.pipeline(name="ranking", selected_models=["ETS (Exponential Smoothing)"], ranking_metric="mae")
         pipeline.model_results = [
@@ -103,6 +108,57 @@ class ForecastRefinementTests(unittest.TestCase):
         frame.to_csv(self.source, index=False)
         with self.assertRaisesRegex(ValueError, "invalid dates"):
             self.pipeline().step1_load()
+
+    def test_143_weekly_rows_use_29_holdout_dates_for_short_horizon(self):
+        dates = pd.date_range("2021-01-01", periods=143, freq="W-FRI")
+        pd.DataFrame({"date": dates, "quantity": 100 + np.arange(143)}).to_csv(self.source, index=False)
+        pipeline = self.pipeline(selected_models=[], horizon=3, holdout_percent=.20)
+        pipeline.step1_load()
+        pipeline.step2_validate()
+        train, holdout = pipeline.step5_split()
+        self.assertEqual((len(train), len(holdout)), (114, 29))
+        self.assertEqual(pipeline.requested_horizon, 3)
+        self.assertEqual(holdout["date"].iloc[0], dates[114])
+
+    def test_fixed_count_and_horizon_holdout_strategies(self):
+        for strategy, count, expected in (("count", 11, 11), ("horizon", None, 8)):
+            pipeline = self.pipeline(name=strategy, selected_models=[], horizon=8,
+                                     holdout_strategy=strategy, holdout_count=count)
+            pipeline.step1_load()
+            pipeline.step2_validate()
+            pipeline.step5_split()
+            self.assertEqual(len(pipeline.holdout_df), expected)
+
+    def test_baseline_comparison_uses_same_metric_error(self):
+        pipeline = self.pipeline(selected_models=["ETS (Exponential Smoothing)"], ranking_metric="mae")
+        pipeline.step1_load()
+        pipeline.step2_validate()
+        pipeline.step5_split()
+        pipeline.detect_training_seasonality()
+        pipeline.step3_check_eligibility()
+        pipeline.step6_train_and_evaluate()
+        rows = {row["model_name"]: row for row in pipeline.model_results}
+        baseline = rows["Seasonal Naive"]
+        self.assertFalse(baseline["beats_baseline"])
+        self.assertEqual(baseline["baseline_metric_value"], baseline["mae"])
+        for row in rows.values():
+            if row["status"] == "ok" and row["model_name"] != "Seasonal Naive":
+                self.assertEqual(row["beats_baseline"], row["mae"] < baseline["mae"] - max(1e-9, baseline["mae"] * 1e-9))
+
+    def test_metric_edge_cases_have_explicit_denominators(self):
+        result = evaluate_forecast(np.array([0., 10.]), np.array([2., 8.]),
+                                   np.array([5., 5., 5.]), seasonal_period=1)
+        self.assertEqual(result["mae"], 2.0)
+        self.assertEqual(result["mse"], 4.0)
+        self.assertEqual(result["rmse"], 2.0)
+        self.assertEqual(result["mape"], 20.0)
+        self.assertEqual(result["mape_excluded_zero_actuals"], 1)
+        self.assertEqual(result["wape"], 40.0)
+        self.assertEqual(result["mase"], None)
+        self.assertEqual(result["bias"], 0.0)
+        self.assertEqual(result["r2"], .84)
+        self.assertIsNone(evaluate_forecast(np.array([0., 0.]), np.array([1., 1.]),
+                                            np.array([1., 2., 3.]))["wape"])
 
 
 if __name__ == "__main__":

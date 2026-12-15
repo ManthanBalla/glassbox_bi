@@ -1,0 +1,20 @@
+{
+  "model_name": "ETS (Exponential Smoothing)",
+  "target_column": "weekly_sales",
+  "date_column": "date",
+  "frequency": "W",
+  "seasonal_period": 52,
+  "features": [
+    "weekly_sales",
+    "date"
+  ],
+  "hyperparameters": {
+    "trend": "add",
+    "seasonal": "add",
+    "seasonal_period": 52,
+    "smoothing_level": 0.070044,
+    "smoothing_trend": 0.026477,
+    "smoothing_seasonal": 0.160575
+  },
+  "created_at": 1797261488.7422662
+}

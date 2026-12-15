@@ -972,6 +972,12 @@ body.dashboard-body { background: #f8fafc; color: #172334; }
 }
 
 /* Final responsive overrides after the legacy component rules. */
+.semantic-role-select { width: 100%; min-width: 10rem; padding: .5rem; border: 1px solid var(--border-color-dark); border-radius: var(--radius-md); background: var(--color-bg-surface); color: var(--color-text-main); }
+.status-not_suitable, .status-irregular { background: var(--color-warning-bg); color: var(--color-amber); }
+.semantic-role-select:focus-visible { outline: 3px solid var(--color-info-border); outline-offset: 2px; }
+.semantic-role-detail { display: block; max-width: 28rem; margin-top: .4rem; white-space: normal; line-height: 1.45; color: var(--color-text-muted); }
+.profile-chart-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1rem; }
+.profile-chart-grid .chart-card { min-width: 0; }
 #panel-step-2 .metrics-grid { grid-template-columns: repeat(5,minmax(0,1fr)); }
 #panel-step-3 .config-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
 .result-extra-scores { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }

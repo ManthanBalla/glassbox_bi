@@ -46,3 +46,20 @@ test('deleting a BI run requires ownership', async () => {
   db.query = async (_sql, params) => { assert.equal(params[1], 42); return { rows: [] }; };
   assert.equal((await fetch(`${url()}/jobs/${id}`, { method: 'DELETE', headers })).status, 404);
 });
+
+test('exploration and history require run ownership', async () => {
+  db.query = async (sql,params) => {
+    assert.match(sql,/bj.user_id = \$2/);
+    assert.deepEqual(params,[id,42]);
+    return {rows:[]};
+  };
+  const job = url()+'/jobs/'+id;
+  assert.equal((await fetch(job+'/explore',{method:'POST',headers,
+    body:JSON.stringify({plan:{measure:'sales'},user_id:1,dataset_path:'ignored'})})).status,404);
+  assert.equal((await fetch(job+'/events',{headers})).status,404);
+});
+
+test('inherited property names are invalid operations', async () => {
+  db.query = async () => { throw Error('Unexpected query'); };
+  assert.equal((await fetch(url()+'/jobs/'+id+'/constructor',{method:'POST',headers})).status,400);
+});

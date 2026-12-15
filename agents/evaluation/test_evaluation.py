@@ -25,8 +25,8 @@ class MetricsTests(unittest.TestCase):
     def test_zero_negative_and_missing(self):
         result = calculate([0, -2, np.nan], [0, -1, 99], [2, 2, 2], 1)
         self.assertEqual(result['count'], 2)
-        self.assertIsNone(result['mape'])
-        self.assertIsNone(result['smape'])
+        self.assertEqual(result['mape'], 50.0)
+        self.assertAlmostEqual(result['smape'], 100/3)
         self.assertIsNone(result['mase'])
         self.assertAlmostEqual(result['wape'], 50)
 
@@ -101,7 +101,7 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(result['raw_metrics']['count'], 6)
             self.assertTrue((output/'evaluation_report.json').is_file())
             self.assertTrue((output/'residuals.csv').is_file())
-            self.assertEqual(json.loads((output/'evaluation_report.json').read_text())['version'], 'evaluation-2.0')
+            self.assertEqual(json.loads((output/'evaluation_report.json').read_text())['version'], 'evaluation-3.0')
 
 
 if __name__ == '__main__':

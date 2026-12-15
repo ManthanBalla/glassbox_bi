@@ -10,6 +10,8 @@ def calculate(actual, predicted, training=None, seasonal_period=1):
     a, p = np.asarray(actual, dtype=float), np.asarray(predicted, dtype=float)
     if a.shape != p.shape:
         raise ValueError("Actual and predicted arrays must have identical shape")
+    if np.any(np.isfinite(a) & ~np.isfinite(p)):
+        raise ValueError("Nonfinite predictions for observed targets")
     mask = np.isfinite(a) & np.isfinite(p)
     a, p = a[mask], p[mask]
     if not len(a):
@@ -32,10 +34,12 @@ def calculate(actual, predicted, training=None, seasonal_period=1):
     total = np.sum(np.abs(a))
     variance = np.sum((a - np.mean(a)) ** 2)
     return {
+        "bias": _number(100 * np.sum(error) / total) if total > 0 else None,
+        "mape_excluded_zero_actuals": int((~nonzero).sum()),
         "count": int(len(a)), "mae": _number(np.mean(absolute)), "mse": _number(mse),
         "rmse": _number(np.sqrt(mse)),
-        "mape": _number(100 * np.mean(absolute[nonzero] / np.abs(a[nonzero]))) if nonzero.all() else None,
-        "smape": _number(200 * np.mean(absolute[smape_valid] / smape_denominator[smape_valid])) if smape_valid.all() else None,
+        "mape": _number(100 * np.mean(absolute[nonzero] / np.abs(a[nonzero]))) if nonzero.any() else None,
+        "smape": _number(100 * np.mean(np.divide(2*absolute, smape_denominator, out=np.zeros_like(a), where=smape_valid))),
         "wape": _number(100 * np.sum(absolute) / total) if total > 0 else None,
         "mase": _number(np.mean(absolute) / scale) if scale is not None and scale > 0 else None,
         "mean_error": _number(np.mean(error)),
@@ -47,8 +51,8 @@ METRIC_INFO = {
     "mae": ("Average absolute error in target units", "lower", "Scale dependent"),
     "mse": ("Average squared error", "lower", "Squares target units; sensitive to outliers"),
     "rmse": ("Square root of average squared error", "lower", "Sensitive to large misses"),
-    "mape": ("Average absolute percent error", "lower", "Unavailable when any actual value is zero"),
-    "smape": ("Symmetric percent error", "lower", "Unavailable when actual and prediction are both zero"),
+    "mape": ("Average absolute percent error", "lower", "Zero actuals excluded; unavailable if all actuals are zero"),
+    "smape": ("Symmetric percent error", "lower", "Zero/zero contributes zero"),
     "wape": ("Total absolute error divided by total absolute actual", "lower", "Unavailable when absolute actual total is zero"),
     "mase": ("Error scaled by training seasonal-naive error", "lower", "Unavailable when training scale is zero"),
     "mean_error": ("Average actual minus forecast", "closer to zero", "Positive means underprediction"),

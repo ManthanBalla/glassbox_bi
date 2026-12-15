@@ -1,8 +1,0 @@
-model,model_native,tree_contributions,integrated_gradients,lime,timeshap,source
-Seasonal Naive,Available with reference replay,Not applicable,Not applicable,Unavailable,Unavailable,agents/xai/pipeline.py:40
-ETS,Available with fitted evidence when artifact permits,Not applicable,Not applicable,Unavailable,Unavailable,agents/xai/pipeline.py:76
-ARIMA / SARIMA,Available with coefficients when artifact permits,Not applicable,Not applicable,Unavailable,Unavailable,agents/xai/pipeline.py:76
-Prophet,Configuration description,Not applicable,Not applicable,Unavailable,Unavailable,agents/xai/pipeline.py:40
-LightGBM,Available,Conditional on replay and additivity,Not applicable,Unavailable,Not applicable,agents/xai/pipeline.py:134
-Theta,Configuration description,Not applicable,Not applicable,Unavailable,Unavailable,agents/xai/pipeline.py:40
-LSTM,Available,Not applicable,Conditional on network replay,Not applicable,Unavailable,agents/xai/pipeline.py:192

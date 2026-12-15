@@ -65,6 +65,7 @@ class PrecheckRequest(BaseModel):
     date_column: str
     target_column: str
     frequency: str = "D"
+    evaluation_file_path: Optional[str] = None
 
 
 class ForecastRequest(BaseModel):
@@ -78,12 +79,16 @@ class ForecastRequest(BaseModel):
     selected_models: Optional[List[str]] = None
     ranking_metric: Optional[str] = "rmse"
     holdout_percent: Optional[float] = 0.20
+    holdout_strategy: str = "percentage"
+    holdout_count: Optional[int] = None
     confidence_levels: Optional[List[float]] = None
     output_dir: Optional[str] = None
     models_dir: Optional[str] = None
     evaluation_file_path: Optional[str] = None
     preprocessing_recipe: Optional[Dict[str, Any]] = None
     preprocessing_contract: Optional[Dict[str, Any]] = None
+    groups: Optional[dict] = None
+    external: Optional[dict] = None
 
 
 @app.get("/health")
@@ -114,7 +119,8 @@ def precheck_time_series(req: PrecheckRequest):
             target_column=req.target_column,
             frequency=req.frequency,
             user_id="precheck",
-            job_id="precheck"
+            job_id="precheck",
+            evaluation_file_path=req.evaluation_file_path
         )
         pipeline.step1_load()
         validation = pipeline.step2_validate()
@@ -163,6 +169,8 @@ def run_forecast(req: ForecastRequest):
             selected_models=req.selected_models,
             ranking_metric=req.ranking_metric or "rmse",
             holdout_percent=req.holdout_percent or 0.20,
+            holdout_strategy=req.holdout_strategy,
+            holdout_count=req.holdout_count,
             confidence_levels=req.confidence_levels,
             output_dir=req.output_dir,
             models_dir=req.models_dir,
@@ -171,6 +179,8 @@ def run_forecast(req: ForecastRequest):
             preprocessing_contract=req.preprocessing_contract
         )
 
+        pipeline.group_options=req.groups
+        pipeline.feature_options=req.external
         report = pipeline.run()
 
         # Format points for database persistence

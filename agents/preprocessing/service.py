@@ -10,8 +10,9 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 import pandas as pd
+import numpy as np
 
-from pipeline import PreprocessingPipeline
+from pipeline import PreprocessingPipeline, recommended_aggregation
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("preprocessing_service")
@@ -89,17 +90,33 @@ def profile_dataset(req: ProfileRequest):
         profile_data = pipeline.step2_profile(df_raw)
         df_std = pipeline.step3_standardize(df_raw)
         detected_date, suggested_target = pipeline.step4_detect_columns(df_std)
+        chart_specs = []
+        for item in pipeline.role_analysis["columns"]:
+            col = item["column"]
+            role = item["role"]
+            if role in ("numerical_measure", "continuous_variable", "discrete_numerical") and not any(spec["type"] == "histogram" for spec in chart_specs):
+                values = pd.to_numeric(df_std[col], errors="coerce").dropna()
+                if values.nunique() > 1:
+                    counts, edges = np.histogram(values.to_numpy(dtype=float), bins=min(12, max(2, int(np.sqrt(len(values))))))
+                    chart_specs.append({"type": "histogram", "column": col, "title": f"Distribution of {col}",
+                                        "labels": [f"{edges[i]:.3g}–{edges[i+1]:.3g}" for i in range(len(counts))],
+                                        "values": counts.tolist(), "source_rows": len(df_std), "sampled": False})
+            elif role in ("categorical_dimension", "foreign_identifier", "binary_flag", "boolean") and not any(spec["type"] == "bar" for spec in chart_specs):
+                counts = df_std[col].value_counts(dropna=False).head(10)
+                chart_specs.append({"type": "bar", "column": col, "title": f"Top {col} categories",
+                                    "labels": [str(value) for value in counts.index], "values": counts.astype(int).tolist(),
+                                    "source_rows": len(df_std), "sampled": False, "limited_to_top": 10})
 
         # Build recommended configuration defaults
         all_numeric_cols = [c for c in df_std.columns if pd.api.types.is_numeric_dtype(df_std[c])]
         all_date_cols = [c for c in df_std.columns if pd.api.types.is_datetime64_any_dtype(df_std[c]) or 'date' in c.lower() or 'time' in c.lower()]
 
         recommended_config = {
-            "date_column": detected_date or (all_date_cols[0] if all_date_cols else df_std.columns[0]),
-            "target_column": suggested_target or (all_numeric_cols[0] if all_numeric_cols else df_std.columns[-1]),
+            "date_column": detected_date,
+            "target_column": suggested_target,
             "frequency": "auto",
-            "duplicate_aggregation": "sum",
-            "missing_strategy": "interpolate_target_median_num",
+            "duplicate_aggregation": recommended_aggregation(suggested_target) if suggested_target else None,
+            "missing_strategy": "preserve_target_and_categories",
             "imputation_strategy": "linear",
             "missing_threshold": 60.0,
             "outlier_method": "iqr",
@@ -114,7 +131,8 @@ def profile_dataset(req: ProfileRequest):
             "standardized_columns": list(df_std.columns),
             "numeric_columns": all_numeric_cols,
             "recommended_config": recommended_config,
-            "role_analysis": pipeline.role_analysis
+            "role_analysis": pipeline.role_analysis,
+            "chart_specs": chart_specs
         }
     except Exception as e:
         logger.error(f"Profile error: {e}", exc_info=True)

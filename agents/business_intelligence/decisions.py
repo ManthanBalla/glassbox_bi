@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 from scipy.optimize import linprog
 
-from analysis import kind, number
+from analysis import additive, kind, number
 
 
 def custom_kpi(frame, expression):
@@ -42,7 +42,9 @@ def custom_kpi(frame, expression):
             if operation == "DISTINCT": return float(values.nunique(dropna=True))
             if kind(values) != "numeric": raise ValueError("SUM and MEAN require a numeric column")
             numbers = pd.to_numeric(values, errors="coerce")
-            return float(numbers.sum() if operation == "SUM" else numbers.mean())
+            if operation=="SUM" and not additive(name):
+                raise ValueError("Summing this measure is inappropriate")
+            return float(numbers.sum(min_count=1) if operation == "SUM" else numbers.mean())
         raise ValueError("Unsupported KPI syntax")
     value = evaluate(tree)
     if not math.isfinite(value): raise ValueError("KPI result is not finite")
@@ -51,7 +53,7 @@ def custom_kpi(frame, expression):
 
 
 def arithmetic_scenario(frame, column, change_percent):
-    if column not in frame or kind(frame[column]) != "numeric":
+    if column not in frame or kind(frame[column]) != "numeric" or not additive(column):
         raise ValueError("Choose a numeric column in this dataset")
     if not isinstance(change_percent, (int, float)) or not math.isfinite(change_percent) or abs(change_percent) > 1000:
         raise ValueError("Change percent must be finite and within -1000 to 1000")

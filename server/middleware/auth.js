@@ -1,6 +1,7 @@
 const jwt = require('jsonwebtoken');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'glassbox_bi_jwt_secret_dev_key_super_secure_928374';
+if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) throw Error('JWT_SECRET is required in production');
+const JWT_SECRET = process.env.JWT_SECRET || require('node:crypto').randomBytes(48).toString('hex');
 
 function authenticateToken(req, res, next) {
   let token = null;

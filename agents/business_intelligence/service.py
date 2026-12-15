@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from analysis import VERSION, describe, fingerprint, load, overview, relationship, write_report
 from decisions import ahp_weights, arithmetic_scenario, custom_kpi, linear_optimization, monte_carlo, topsis, weighted_decision
 from questions import answer
+from analytics_engine import explore
 
 ROOT = Path(__file__).resolve().parents[2]
 app = FastAPI(title="GlassBox-BI Business Intelligence Agent", version="1.0.0")
@@ -29,26 +30,43 @@ def read_json(file):
 
 def sources(request):
     dataset = managed(request.dataset_path, request.source)
+    artifacts={}
+    def verify(file):
+        if not file.is_file():
+            raise ValueError(f"Missing {file.name}. Run historical analysis without optional evidence.")
+        digest=fingerprint(file)
+        if request.evidence_hashes and request.evidence_hashes.get(file.name)!=digest:
+            raise ValueError(f"Stale {file.name}. Create a new analysis.")
+        artifacts[file.name]=digest
+        return file
     forecast = None
     evaluation = None
     xai = None
     if request.forecast_dir:
         folder = managed(request.forecast_dir, "forecasts")
-        forecast = read_json(folder / "report.json")
+        forecast = read_json(verify(folder / "report.json"))
         if forecast is None: raise ValueError("Selected forecast report is missing")
-        forecast["future_points"] = pd.read_csv(folder / "forecast.csv").replace({float("nan"): None}).to_dict("records")
+        forecast["future_points"] = pd.read_csv(verify(folder / "forecast.csv")).replace({float("nan"): None}).to_dict("records")
     if request.evaluation_dir:
-        evaluation = read_json(managed(request.evaluation_dir, "evaluations") / "evaluation_report.json")
+        evaluation = read_json(verify(managed(request.evaluation_dir, "evaluations") / "evaluation_report.json"))
         if evaluation is None: raise ValueError("Selected evaluation report is missing")
     if request.xai_dir:
-        xai = read_json(managed(request.xai_dir, "xai") / "xai_report.json")
+        xai = read_json(verify(managed(request.xai_dir, "xai") / "xai_report.json"))
         if xai is None: raise ValueError("Selected XAI report is missing")
     ids = {"dataset_id": request.dataset_id, "processed_dataset_id": request.processed_dataset_id,
            "forecast_run_id": request.forecast_run_id, "evaluation_run_id": request.evaluation_run_id,
            "xai_run_id": request.xai_run_id}
-    if forecast and (forecast.get("job_id") != request.forecast_run_id or
-                     (request.source == "processed" and forecast.get("target_column") not in load(dataset).columns)):
+    if forecast and forecast.get("job_id") != request.forecast_run_id:
         raise ValueError("Forecast does not match the selected dataset")
+    if forecast:
+        if request.user_id is not None and forecast.get("user_id") is not None and str(forecast["user_id"])!=str(request.user_id):
+            raise ValueError("Forecast owner mismatch")
+        points=forecast["future_points"]
+        stamps=pd.DatetimeIndex(pd.to_datetime([p.get("date") for p in points],errors="coerce"))
+        if not points or len(points)!=forecast.get("horizon") or stamps.hasnans or not stamps.is_unique or not stamps.is_monotonic_increasing:
+            raise ValueError("Forecast horizon or timestamp mismatch")
+        if forecast.get("frequency") and not stamps.equals(pd.date_range(stamps[0],periods=len(points),freq=forecast["frequency"])):
+            raise ValueError("Forecast frequency mismatch")
     if evaluation and (evaluation.get("forecast_run_id") != request.forecast_run_id or
                        evaluation.get("dataset_id") != request.processed_dataset_id):
         raise ValueError("Evaluation does not match the selected forecast and dataset")
@@ -56,6 +74,47 @@ def sources(request):
                 xai.get("dataset_id") != request.processed_dataset_id or
                 (request.evaluation_run_id and xai.get("evaluation_run_id") != request.evaluation_run_id)):
         raise ValueError("XAI run does not match selected artifacts")
+    if evaluation and (not forecast or evaluation.get("selected_model") != forecast.get("winner_model")):
+        raise ValueError("Evaluation model mismatch")
+    if xai and (not forecast or xai.get("model") != forecast.get("winner_model") or xai.get("target") != forecast.get("target_column")):
+        raise ValueError("Explanation model or target mismatch")
+    if xai and xai.get("frequency")!=forecast.get("frequency"):
+        raise ValueError("Explanation frequency mismatch")
+    if evaluation and xai and xai.get("handoff",{}).get("evaluation_decision")!=evaluation.get("decision",{}).get("status"):
+        raise ValueError("Explanation decision mismatch")
+    for artifact,field,expected in [(evaluation,"evaluation_run_id",request.evaluation_run_id),(xai,"explanation_run_id",request.xai_run_id)]:
+        if artifact and artifact.get(field) and artifact[field]!=expected:
+            raise ValueError("Linked evidence has a conflicting run ID")
+    meta=(forecast or {}).get("forecast_configuration",{}).get("model_metadata",{})
+    hashes={v for v in [meta.get("specification_fingerprint"),(evaluation or {}).get("model_specification_fingerprint"),(xai or {}).get("model_specification_fingerprint")] if v}
+    if len(hashes)>1:
+        raise ValueError("Model specification mismatch")
+    if request.source=="processed":
+        if dataset.name!="business_data.csv":
+            raise ValueError("Detailed business artifact required")
+        contract=read_json(dataset.parent/"data_contract.json") or {}
+        if contract.get("dataset_id") is not None and str(contract["dataset_id"])!=str(request.dataset_id):
+            raise ValueError("Business dataset mismatch")
+        if forecast and contract.get("target_column") and contract["target_column"]!=forecast.get("target_column"):
+            raise ValueError("Forecast disagrees with processing target")
+        ids["processing_run_id"]=contract.get("processing_run_id")
+        if xai and ids["processing_run_id"] and xai.get("processing_job_id")!=ids["processing_run_id"]:
+            raise ValueError("Processing run mismatch")
+    from agents.lineage import verify as verify_chain,require
+    if forecast:
+        folder=Path(request.forecast_dir)
+        lineage=forecast.get("lineage") or {}
+        models=ROOT/"models"/folder.parent.name/folder.name
+        verify_chain(forecast,folder,models,dataset.parent if request.source=="processed" else None,evaluation)
+        if lineage.get("dataset_id") is not None and str(lineage["dataset_id"])!=str(request.dataset_id):
+            raise ValueError("Forecast dataset mismatch")
+        if request.source=="uploads":
+            require(dataset,lineage.get("dataset_sha256"))
+        if xai:
+            require(folder/"report.json",xai.get("forecast_sha256"))
+            if evaluation:
+                require(Path(request.evaluation_dir)/"evaluation_report.json",xai.get("evaluation_sha256"))
+    ids["evidence_sha256"]=artifacts
     return dataset, ids, forecast, evaluation, xai
 
 
@@ -71,6 +130,8 @@ class SourceRequest(BaseModel):
     evaluation_dir: Optional[str] = None
     xai_dir: Optional[str] = None
     expected_sha256: Optional[str] = None
+    user_id: Optional[int] = None
+    evidence_hashes: dict[str,str] = Field(default_factory=dict)
 
 
 class AnalysisRequest(SourceRequest):
@@ -127,15 +188,16 @@ class SimulationRequest(BaseModel):
 
 def checked(request):
     dataset, ids, forecast, evaluation, xai = sources(request)
-    if request.expected_sha256 and fingerprint(dataset) != request.expected_sha256:
+    frame=load(dataset)
+    if request.expected_sha256 and frame.attrs["digest"] != request.expected_sha256:
         raise ValueError("Dataset changed since this analysis was created")
-    return load(dataset), dataset, ids, forecast, evaluation, xai
+    return frame, dataset, ids, forecast, evaluation, xai
 
 
 def execute(callback):
     try:
         return {"success": True, "result": callback()}
-    except (ValueError, KeyError, FileNotFoundError, pd.errors.ParserError) as exc:
+    except (ValueError, TypeError, OverflowError, KeyError, FileNotFoundError, pd.errors.ParserError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
@@ -153,6 +215,33 @@ def analyze(request: AnalysisRequest):
         report["mode"] = request.mode
         return write_report(report, output)
     return execute(run)
+
+
+class ExploreRequest(SourceRequest):
+    plan: dict[str, Any]
+
+
+class ExportRequest(ExploreRequest):
+    format: str = Field(pattern="^(pdf|xlsx)$")
+
+
+@app.post("/export")
+def export(request: ExportRequest):
+    def render():
+        import base64
+        from exports import workbook,pdf
+        frame,path,ids,forecast,evaluation,xai=checked(request)
+        report=overview(frame,path,request.source,ids,forecast,evaluation,xai)
+        selection=explore(frame,request.plan)
+        binary=(pdf if request.format=="pdf" else workbook)(report,selection)
+        return dict(format=request.format,content=base64.b64encode(binary).decode("ascii"),
+                    sha256=report["dataset_sha256"],records=selection["records"])
+    return execute(render)
+
+
+@app.post("/explore")
+def query(request: ExploreRequest):
+    return execute(lambda: explore(checked(request)[0], request.plan))
 
 
 @app.post("/column")

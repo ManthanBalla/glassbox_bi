@@ -18,6 +18,11 @@
 
   /* Secondary Accents */
   --color-secondary-accent: #0ea5e9; /* Sky Blue */
+  --color-analytics: #2563eb;
+  --color-forecast: #7c3aed;
+  --color-explainability: #0891b2;
+  --color-positive: #15803d;
+  --color-risk: #b91c1c;
   --color-amber: #d97706;           /* Amber Warning/Highlight */
   --color-amber-light: #fef3c7;
 

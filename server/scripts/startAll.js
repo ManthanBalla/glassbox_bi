@@ -90,3 +90,8 @@ for (const [name, child] of [
 
 process.on('SIGINT', () => shutdown());
 process.on('SIGTERM', () => shutdown());
+
+if (process.send) {
+  process.on('message', message => { if (message === 'shutdown') shutdown(); });
+  process.on('disconnect', () => shutdown());
+}

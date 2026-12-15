@@ -156,6 +156,8 @@ document.addEventListener('DOMContentLoaded', () => {
       }
 
       availableDatasets = res.datasets;
+      const active=sessionStorage.getItem('gbWorkspace');
+      if(active)availableDatasets.sort((a,b)=>Number(String(b.source_dataset_id)===active)-Number(String(a.source_dataset_id)===active));
       const requestedDatasetId = new URLSearchParams(window.location.search).get('dataset');
       const preferredIndex = Math.max(0, availableDatasets.findIndex(ds => String(ds.id) === requestedDatasetId));
       emptyState.style.display = 'none';
@@ -234,6 +236,11 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function renderPrecheckStep(data) {
+    const contractFields = selectedDataset?.data_contract?.semantic_roles || [];
+    const fields = document.getElementById('group-fields');
+    fields.replaceChildren(...contractFields.filter(c => ![selectedDataset.date_column,selectedDataset.target_column].includes(c.column)).map(c=>new Option(c.column,c.column)));
+    for (const id of ['group-keys','feature-mode','feature-names','feature-rows']) document.getElementById(id).value='';
+    document.getElementById('feature-known').checked=false;
     document.getElementById('chk-rows').textContent = (data.total_rows || 0).toLocaleString();
     document.getElementById('chk-freq').textContent = frequencyName(data.frequency);
     const seasonLabel = data.seasonal_period === 7 ? 'Weekly' : (data.seasonal_period === 52 ? 'Yearly' : (data.seasonal_period === 12 ? 'Yearly' : (data.seasonal_period === 4 ? 'Yearly' : 'None')));
@@ -338,9 +345,14 @@ document.addEventListener('DOMContentLoaded', () => {
     const unit = horizonUnit(precheckData?.frequency || selectedDataset?.frequency);
     document.getElementById('horizon-helper').textContent = `Next ${count} ${unit}`;
     const models = document.querySelectorAll('#model-checklist-box input[type="checkbox"]:checked').length;
-    document.getElementById('setup-summary').textContent = `Recommended setup · ${count} ${unit} · ${document.getElementById('cfg-metric').value.toUpperCase()} · ${Math.round(Number(document.getElementById('cfg-holdout').value) * 100)}% holdout · ${models} models including baseline`;
+    const strategy = document.getElementById('cfg-holdout-strategy').value;
+    document.getElementById('cfg-holdout-percent-group').hidden = strategy !== 'percentage';
+    document.getElementById('cfg-holdout-count-group').hidden = strategy !== 'count';
+    const total = Number(precheckData?.total_rows || selectedDataset?.rows_after || 0);
+    const requested = strategy === 'count' ? Number(document.getElementById('cfg-holdout-count').value) : strategy === 'horizon' ? count : Math.ceil(total * Number(document.getElementById('cfg-holdout').value));
+    document.getElementById('setup-summary').textContent = `${count} future ${unit} · ${document.getElementById('cfg-metric').value.toUpperCase()} ranking · ${requested} holdout observations${total ? ` of ${total} (${(100 * requested / total).toFixed(2)}%)` : ''} · ${models} model choices`;
   }
-  ['cfg-horizon', 'cfg-metric', 'cfg-holdout'].forEach(id => document.getElementById(id)?.addEventListener('change', updateHorizonHelper));
+  ['cfg-horizon', 'cfg-metric', 'cfg-holdout', 'cfg-holdout-strategy', 'cfg-holdout-count'].forEach(id => document.getElementById(id)?.addEventListener('change', updateHorizonHelper));
   document.getElementById('model-checklist-box')?.addEventListener('change', updateHorizonHelper);
 
   // Step 2 & 3 navigation
@@ -365,6 +377,8 @@ document.addEventListener('DOMContentLoaded', () => {
       const horizon = parseInt(document.getElementById('cfg-horizon').value, 10) || 12;
       const metric = document.getElementById('cfg-metric').value || 'rmse';
       const holdoutPercent = parseFloat(document.getElementById('cfg-holdout').value) || 0.20;
+      const holdoutStrategy = document.getElementById('cfg-holdout-strategy').value;
+      const holdoutCount = holdoutStrategy === 'count' ? Number(document.getElementById('cfg-holdout-count').value) : null;
       const confChoice = document.getElementById('cfg-confidence').value;
 
       let confidenceLevels = [0.80, 0.95];
@@ -374,6 +388,14 @@ document.addEventListener('DOMContentLoaded', () => {
       const checkedBoxes = Array.from(document.querySelectorAll('#model-checklist-box input[type="checkbox"]:checked'));
       const selectedModelNames = ['Seasonal Naive', ...checkedBoxes.map(b => b.value).filter(name => name !== 'Seasonal Naive')];
 
+      let groups,external;
+      try {
+        const get = id => document.getElementById(id).value.trim();
+        const dimensions=Array.from(document.getElementById('group-fields').selectedOptions,o=>o.value);
+        if(dimensions.length) groups={dimensions,budget:Number(get('group-budget')),keys:JSON.parse(get('group-keys')||'[]')};
+        if(get('feature-mode')) external={availability:get('feature-mode'),known_at_each_origin:document.getElementById('feature-known').checked,
+          columns:get('feature-names').split(',').map(c=>c.trim()),future:JSON.parse(get('feature-rows'))};
+      } catch {showAlert('Check the group keys and schedule JSON.');return;}
       goToStep(4);
       const runningCard = document.getElementById('forecast-running-card');
       const completedContainer = document.getElementById('forecast-completed-container');
@@ -391,8 +413,10 @@ document.addEventListener('DOMContentLoaded', () => {
             horizon,
             metric,
             holdoutPercent,
+            holdoutStrategy,
+            holdoutCount,
             confidenceLevels,
-            models: selectedModelNames
+            groups,external,models: selectedModelNames
           }
         });
 
@@ -512,6 +536,22 @@ document.addEventListener('DOMContentLoaded', () => {
       document.getElementById('result-horizon').textContent = `${job.horizon} periods`;
       document.getElementById('result-model-count').textContent = leaderboard.filter(row => row.status === 'ok').length;
       document.getElementById('result-quality').textContent = winnerName === 'Seasonal Naive' ? 'Baseline strongest' : 'Better than baseline';
+      document.getElementById('group-evidence')?.remove();
+      const panel=document.createElement('div');
+      panel.id='group-evidence';
+      const g=disk.grouped_forecasting;
+      if(g?.groups){
+        const note=document.createElement('p'); note.textContent=g.limitation;panel.append(note);
+        for(const group of g.groups){
+          const box=document.createElement('details'), title=document.createElement('summary'),detail=document.createElement('pre');
+          title.textContent=[Object.values(group.key).join(' / '),group.status,group.model||group.reason].join(' | ');
+          detail.textContent=JSON.stringify(group,null,2);box.append(title,detail);panel.append(box);
+        }
+      }
+      if(disk.external_features?.availability){
+        const text=document.createElement('p');text.textContent='Winner external inputs | '+(disk.external_features.used_columns.join(', ')||'None')+' | '+disk.external_features.availability;panel.append(text);
+      }
+      completedContainer.prepend(panel);
       const contract = disk.preprocessing_contract || {};
       const quality = job.quality_score_after ?? '—';
       const readiness = job.readiness_score ?? contract.forecast_readiness ?? '—';
@@ -523,9 +563,14 @@ document.addEventListener('DOMContentLoaded', () => {
       } else horizonWarning.style.display = 'none';
       document.getElementById('winner-evidence').innerHTML = `<strong>Why ${safe(winnerName)} won</strong><p>Lowest holdout ${safe(metricKey.toUpperCase())}: ${safe(winnerRow[metricKey] ?? '—')}. ${evidence.runner_up ? `Next best: ${safe(evidence.runner_up)} (${safe(evidence.runner_up_score)}). ${evidence.runner_up_improvement_percent == null ? '' : `${safe(evidence.runner_up_improvement_percent)}% lower error.`}` : 'Only one model completed evaluation.'}</p>`;
       document.getElementById('baseline-comparison').innerHTML = baselineRow ? `<strong>Baseline comparison</strong><p>Seasonal Naive ${safe(metricKey.toUpperCase())}: ${safe(baselineRow[metricKey] ?? '—')}. ${winnerName === 'Seasonal Naive' ? 'Baseline remains the strongest model.' : `${safe(winnerName)}: ${safe(winnerRow[metricKey] ?? '—')} (${evidence.baseline_improvement_percent ?? '—'}% lower error).`}</p>` : '';
-      document.getElementById('forecast-chart-note').textContent = `Forecast begins after the last historical observation. ${levels.map(level => `${Math.round(level * 100)}%`).join(' and ')} model-based interval${levels.length > 1 ? 's' : ''} shown; coverage is not guaranteed.`;
-      document.querySelectorAll('.bound-80').forEach(el => el.style.display = levels.includes(0.80) ? '' : 'none');
-      document.querySelectorAll('.bound-95').forEach(el => el.style.display = levels.includes(0.95) ? '' : 'none');
+      const intervalStatus = disk.interval_status || disk.forecast_configuration?.interval_status || {};
+      const availableLevels = levels.filter(level => intervalStatus[String(Math.round(level * 100))] !== 'unsupported');
+      const intervalMethod = disk.interval_method || disk.forecast_configuration?.interval_method || '';
+      document.getElementById('forecast-chart-note').textContent = availableLevels.length
+        ? `Forecast begins after the last historical observation. ${availableLevels.map(level => `${Math.round(level * 100)}%`).join(' and ')} model interval${availableLevels.length > 1 ? 's' : ''} shown. ${intervalMethod} Coverage has not been verified.`
+        : 'Forecast begins after the last historical observation. This model has no calibrated prediction intervals.';
+      document.querySelectorAll('.bound-80').forEach(el => el.style.display = availableLevels.includes(0.80) ? '' : 'none');
+      document.querySelectorAll('.bound-95').forEach(el => el.style.display = availableLevels.includes(0.95) ? '' : 'none');
 
       // Baseline Warning Banner
       const baselineWarningBanner = document.getElementById('baseline-warning-banner');

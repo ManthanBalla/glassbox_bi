@@ -72,11 +72,12 @@ class TestForecastingAgent(unittest.TestCase):
         smape = calculate_smape(actual, predicted)
         self.assertTrue(0 < smape < 100)
 
-        # Zero actual MAPE handling: returns None without raising ZeroDivisionError
+        # Zero actuals are excluded from the MAPE denominator.
         actual_with_zero = np.array([0.0, 10.0, 20.0])
         pred_with_zero = np.array([1.0, 10.0, 20.0])
         mape_zero = calculate_mape(actual_with_zero, pred_with_zero)
-        self.assertIsNone(mape_zero)
+        self.assertEqual(mape_zero, 0.0)
+        self.assertIsNone(calculate_mape(np.array([0.0]), np.array([1.0])))
 
         # Non-zero MAPE
         mape_clean = calculate_mape(actual, predicted)
@@ -104,9 +105,9 @@ class TestForecastingAgent(unittest.TestCase):
             job_id="test_short"
         )
         pipeline.step1_load()
-        with self.assertRaises(ValueError) as ctx:
-            pipeline.step2_validate()
-        self.assertIn("Minimum 24 observations required", str(ctx.exception))
+        validation = pipeline.step2_validate()
+        self.assertEqual(validation["status"], "warn")
+        self.assertEqual(validation["requested_holdout_observations"], 4)
 
     def test_validation_constant_target(self):
         const_df = self.synth_df.copy()
@@ -153,7 +154,7 @@ class TestForecastingAgent(unittest.TestCase):
         self.assertTrue(elig["ARIMA / SARIMA"]["eligible"])
         # LightGBM must be skipped when rows < 50
         self.assertFalse(elig["LightGBM"]["eligible"])
-        self.assertIn("at least 50 observations", elig["LightGBM"]["reason"])
+        self.assertIn("at least 50 training observations", elig["LightGBM"]["reason"])
 
     # -------------------------------------------------------------------------
     # 4. CHRONOLOGICAL SPLIT & NO LEAKAGE
